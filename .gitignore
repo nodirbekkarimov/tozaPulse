@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!.gitignore
+!fly.toml
+!package.json
+!server.mjs
+!operations.mjs
+!README.md
+!public/
+!src/
+!data/
