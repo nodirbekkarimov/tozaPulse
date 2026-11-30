@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#103c2c">
+  <meta name="description" content="TozaPulse · Guliston — shahar tozaligi, chiqindi murojaatlari monitoringi va brigada logistikasi.">
+  <title>TozaPulse · Guliston</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+<header class="top">
+  <div class="shell top-inner">
+    <a href="#" class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <span class="brand-text">TozaPulse <span class="brand-city">· Guliston</span></span>
+    </a>
+    <nav aria-label="Bo‘limlar">
+      <button type="button" id="resident-tab" aria-current="page">Aholi</button>
+      <button type="button" id="operator-tab">Operator</button>
+    </nav>
+  </div>
+</header>
+
+<main class="shell">
+  <section id="resident">
+    <div class="hero">
+      <div class="hero-content">
+        <p class="kicker">SHAHAR EKOLOGIYASI · GULISTON</p>
+        <h1>Chiqindi muammosi haqida tezkor xabar bering</h1>
+        <p class="hero-lead">To‘lib ketgan konteyner yoki noqonuniy chiqindi uyumini ko‘rdingizmi? Rasm va aniq nuqtani yuboring — murojaatingiz to‘g‘ridan-to‘g‘ri Guliston operatoriga yetib boradi.</p>
+      </div>
+      <ul class="hero-badges" aria-label="Asosiy qulayliklar">
+        <li>Ro‘yxatdan o‘tish shart emas</li>
+        <li>Avtomatik rasm siqish</li>
+        <li>Jonli holat kuzatuvi</li>
+      </ul>
+    </div>
+
+    <div class="resident-grid">
+      <form class="panel report-form" id="report-form">
+        <div class="panel-head">
+          <h2>Yangi murojaat</h2>
+          <span class="muted">Majburiy maydonlar to‘ldiriladi</span>
+        </div>
+
+        <label for="photo">Chiqindi rasmi</label>
+        <div class="drop" id="photo-drop">
+          <div class="drop-copy">
+            <strong>Rasmni shu yerga tashlang yoki fayl tanlang</strong>
+            <p class="muted" id="photo-meta">JPG, PNG, WebP · Katta rasmlar avtomatik 4 MB gacha siqiladi</p>
+          </div>
+          <input id="photo" type="file" accept="image/jpeg,image/png,image/webp" required>
+          <img id="photo-preview" alt="Tanlangan rasm" hidden>
+        </div>
+
+        <label for="address">Manzil yoki mo‘ljal</label>
+        <input id="address" placeholder="Masalan, Guliston, Navoiy ko‘chasi, 12-uy yonida" required minlength="5" maxlength="180">
+
+        <div class="location-box">
+          <div class="location">
+            <button class="secondary" id="locate" type="button">Joylashuvni qo‘shish</button>
+            <button class="secondary" id="confirm-gps" type="button" hidden>Qurilma nuqtasini tasdiqlash</button>
+            <button class="secondary" id="clear-point" type="button" hidden>Nuqtani olib tashlash</button>
+          </div>
+          <span id="coordinates" class="coord-status" role="status"></span>
+        </div>
+
+        <div class="muted" id="map-instructions">Xaritada chiqindi turgan joyni bosing yoki strelkalar bilan yurib Enter bosing.</div>
+        <div id="resident-map" class="city-map"></div>
+
+        <details class="coord-details">
+          <summary>Xaritadan koordinata kiritish</summary>
+          <div class="coord-manual-body">
+            <label for="manual-point">Qo‘lda kiritilgan nuqta GPS o‘rniga ishlatiladi</label>
+            <input id="manual-point" inputmode="text" placeholder="40.49, 68.77">
+          </div>
+        </details>
+
+        <label for="note">Izoh <span class="muted">(ixtiyoriy)</span></label>
+        <textarea id="note" maxlength="600" rows="3" placeholder="Muammoni tezroq topishga yordam beradigan tafsilotlar (pod’ezd, do‘kon, chorraha)"></textarea>
+
+        <label class="consent" id="consent-label" hidden>
+          <input type="checkbox" id="consent">
+          <span>Rasmni AI tahlili uchun Google Gemini xizmatiga yuborishga roziman.</span>
+        </label>
+
+        <button class="primary submit-btn" id="send" type="submit">Murojaatni yuborish</button>
+        <div class="feedback-row">
+          <p class="feedback" id="report-feedback" role="status"></p>
+          <button type="button" class="secondary small-btn" id="copy-tracking-id" hidden>Raqamni nusxalash</button>
+        </div>
+      </form>
+
+      <aside class="guide">
+        <h2>Murojaat qanday ko‘rib chiqiladi?</h2>
+        <ol class="guide-steps">
+          <li><strong>Rasm va manzil</strong><p>Chiqindi uyumi va atrofdagi mo‘ljal aniq ko‘rinadigan rasm tanlang.</p></li>
+          <li><strong>Operator tekshiruvi</strong><p>Operator chiqindi turi va ko‘lamini tasdiqlab, brigadaga biriktiradi.</p></li>
+          <li><strong>Bartaraf etish</strong><p>Brigada joyni tozalab, dalil rasmini yuklagach holat yangilanadi.</p></li>
+        </ol>
+
+        <form id="tracking-form">
+          <label for="tracking-id">Murojaat holatini tekshirish</label>
+          <div class="tracking-input-row">
+            <input id="tracking-id" required placeholder="Murojaat raqami (UUID)" maxlength="36">
+            <button type="submit" class="secondary">Tekshirish</button>
+          </div>
+          <p class="feedback" id="tracking-feedback" role="status"></p>
+          <ol id="tracking-steps" class="tracking-steps" hidden aria-label="Murojaat bosqichlari">
+            <li data-step="new"><span class="step-dot" aria-hidden="true">1</span><strong>Yangi</strong></li>
+            <li data-step="reviewed"><span class="step-dot" aria-hidden="true">2</span><strong>Tasdiqlangan</strong></li>
+            <li data-step="resolved"><span class="step-dot" aria-hidden="true">3</span><strong>Bartaraf etilgan</strong></li>
+          </ol>
+        </form>
+      </aside>
+    </div>
+  </section>
+
+  <section id="operator" hidden>
+    <div class="hero compact">
+      <p class="kicker">TOZAPULSE · GULISTON</p>
+      <h1>Operator ish joyi</h1>
+      <p class="hero-lead">Murojaatlarni tasdiqlash, brigada tayinlash, hudud xaritasi va marshrut pilot hisobotlari.</p>
+    </div>
+
+    <form id="login-form" class="panel report-form login">
+      <h2>Operator hisobi</h2>
+      <label for="password">Operator paroli</label>
+      <input id="password" type="password" required autocomplete="current-password">
+      <button class="primary" type="submit">Kirish</button>
+    </form>
+    <p id="operator-feedback" class="feedback" role="status"></p>
+
+    <div id="workspace" hidden>
+      <div class="toolbar workspace-nav">
+        <a href="#queue-title">Murojaatlar</a>
+        <a href="#coverage">Xarita</a>
+        <a href="#routing">Marshrut va pilot</a>
+        <div class="workspace-actions">
+          <button id="export-csv" class="secondary" type="button">CSV yuklab olish</button>
+          <button id="refresh" class="secondary" type="button">Yangilash</button>
+          <button id="logout" class="secondary" type="button">Chiqish</button>
+        </div>
+      </div>
+
+      <div id="stats" class="stats" aria-label="Murojaatlar soni"></div>
+
+      <div class="operator-grid">
+        <section class="queue">
+          <div class="queue-header">
+            <div>
+              <h2 id="queue-title">Murojaatlar navbati</h2>
+              <p class="muted" id="vision-status"></p>
+            </div>
+            <div class="service-bar">
+              <button id="check-services" class="secondary" type="button">Tashqi xizmatlarni tekshirish</button>
+              <span id="service-status" role="status"></span>
+            </div>
+          </div>
+
+          <div class="toolbar filter panel filter-bar">
+            <label for="filter">Holat bo‘yicha saralash</label>
+            <select id="filter">
+              <option value="all">Barcha holatlar</option>
+              <option value="new">Yangi</option>
+              <option value="reviewed">Tasdiqlangan</option>
+              <option value="resolved">Bartaraf etilgan</option>
+            </select>
+            <span id="queue-count" class="muted queue-count"></span>
+          </div>
+
+          <div id="reports"></div>
+        </section>
+
+        <aside class="operator-side">
+          <section id="coverage" class="panel">
+            <h2>Hudud nazorati</h2>
+            <div class="toolbar side-filters">
+              <input id="area-filter" aria-label="Mahalla yoki manzil" placeholder="Mahalla yoki manzil bo‘yicha qidirish">
+              <select id="type-filter" aria-label="Chiqindi turi"></select>
+            </div>
+            <div class="map-legend" aria-label="Xarita belgilari">
+              <span><i class="legend-dot dot-new"></i>Yangi</span>
+              <span><i class="legend-dot dot-reviewed"></i>Tasdiqlangan</span>
+              <span><i class="legend-dot dot-resolved"></i>Bartaraf etilgan</span>
+              <span><i class="legend-dot dot-hazardous"></i>Xavfli</span>
+            </div>
+            <div id="operator-map" class="city-map"></div>
+          </section>
+
+          <details id="routing" class="panel">
+            <summary>Marshrut va pilot hisoboti</summary>
+            <div id="logistics"></div>
+          </details>
+        </aside>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="photo-modal" class="photo-modal" aria-labelledby="photo-modal-title">
+  <div class="photo-modal-card">
+    <div class="photo-modal-head">
+      <h3 id="photo-modal-title">Murojaat rasmi</h3>
+      <button type="button" id="photo-modal-close" class="secondary small-btn">Yopish</button>
+    </div>
+    <div class="photo-modal-body">
+      <img id="photo-modal-img" alt="Kattalashtirilgan rasm">
+    </div>
+    <div class="photo-modal-foot">
+      <span id="photo-modal-caption" class="muted"></span>
+      <a id="photo-modal-link" href="#" target="_blank" rel="noopener">Yangi oynada ochish</a>
+    </div>
+  </div>
+</dialog>
+</body>
+</html>
