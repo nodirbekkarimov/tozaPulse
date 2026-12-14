@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#103c2c">
+  <meta name="description" content="TozaPulse — Open311 standartli shahar va respublika monitoringi, ResNet-50 AI tasniflash, geofencing va CleanSpot rag‘batlantirish platformasi.">
+  <title>TozaPulse · Guliston → Sirdaryo → O‘zbekiston</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+<header class="top">
+  <div class="shell top-inner">
+    <a href="#" class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <span class="brand-text">TozaPulse <span class="brand-city" data-i18n="brandScope">· Guliston → Sirdaryo → O‘zbekiston</span></span>
+    </a>
+
+    <nav data-i18n-aria="navAria" aria-label="Bo‘limlar">
+      <button type="button" id="resident-tab" aria-current="page" data-i18n="tabResident">Aholi</button>
+      <button type="button" id="cleanspot-tab" data-i18n="tabCleanSpot">CleanSpot</button>
+      <button type="button" id="opendata-tab" data-i18n="tabOpenData">Ochiq ma’lumotlar</button>
+      <button type="button" id="operator-tab" data-i18n="tabOperator">Operator</button>
+    </nav>
+
+    <div class="top-tools">
+      <div class="lang-switch" role="group" aria-label="Til / Язык / Language">
+        <button type="button" data-lang="uz" aria-pressed="true">UZ</button>
+        <button type="button" data-lang="ru" aria-pressed="false">RU</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+      <div id="citizen-pill" class="citizen-pill" hidden>
+        <span id="citizen-pill-name" class="citizen-name"></span>
+        <span id="citizen-pill-points" class="ecoball-chip"></span>
+        <button type="button" id="citizen-logout" class="secondary small-btn" data-i18n="signOut">Chiqish</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="shell">
+  <!-- RESIDENT VIEW -->
+  <section id="resident">
+    <div class="hero resident-hero">
+      <div class="hero-content">
+        <p class="kicker" data-i18n="heroKicker">MIKRO → MEZO → MAKRO · GULISTON / SIRDARYO</p>
+        <h1 data-i18n="heroTitle">Shahar muammosini xabar qiling</h1>
+        <p class="hero-lead" data-i18n="heroLead">Chiqindi, buzilgan yo‘l chetlari, ishlamaydigan ko‘cha chiroqlari va ariq muammolarini yuboring. Anonim murojaatlar o‘rniga ochiq identifikatsiya va AI validatsiya ishlaydi.</p>
+      </div>
+      <a class="hero-link" href="#tracking-form"><span data-i18n="heroCheckLink">Murojaat holatini tekshirish</span> <span aria-hidden="true">↗</span></a>
+    </div>
+
+    <div class="resident-grid">
+      <div class="resident-main-col">
+        <!-- Citizen KYC Gate (No Anonymous Reporting) -->
+        <section class="panel auth-panel" id="citizen-auth-panel">
+          <div class="panel-head">
+            <h2 data-i18n="authTitle">Fuqaro identifikatsiyasi (Anonim yo‘q)</h2>
+            <div class="auth-mode-switch">
+              <button type="button" id="auth-mode-register" class="secondary small-btn is-active" data-i18n="authModeRegister">Ro‘yxatdan o‘tish</button>
+              <button type="button" id="auth-mode-login" class="secondary small-btn" data-i18n="authModeLogin">Kirish</button>
+            </div>
+          </div>
+          <p class="muted auth-privacy-note" data-i18n="authPrivacyNote">Noqonuniy va ortiqcha savollar yo‘q (pasport, JSHSHIR so‘ralmaydi). Faqat ism-familiya va +998 telefon raqami tasdiqlanadi.</p>
+
+          <form id="citizen-auth-form" class="report-form">
+            <div class="field-stack" id="auth-name-wrap">
+              <label for="auth-name" data-i18n="fullNameLabel">Ism va familiya</label>
+              <input id="auth-name" minlength="2" maxlength="80" data-i18n-placeholder="fullNamePlaceholder" placeholder="Masalan, Azizbek Karimov" required>
+            </div>
+            <div class="report-identity">
+              <div class="field-stack">
+                <label for="auth-phone" data-i18n="phoneLabel">Telefon raqami (+998)</label>
+                <input id="auth-phone" type="tel" required data-i18n-placeholder="phonePlaceholder" placeholder="+998 90 123 45 67">
+              </div>
+              <div class="field-stack">
+                <label for="auth-password" data-i18n="passwordLabel">Parol (kamida 6 belgi)</label>
+                <input id="auth-password" type="password" minlength="6" maxlength="128" required>
+              </div>
+            </div>
+            <button type="submit" id="auth-submit-btn" class="primary" data-i18n="registerSubmit">SMS kod olish</button>
+          </form>
+
+          <form id="citizen-otp-form" class="report-form" hidden>
+            <h3 data-i18n="otpTitle">Telefonni tasdiqlash</h3>
+            <p id="pilot-otp-banner" class="pilot-summary" hidden></p>
+            <label for="otp-code" data-i18n="otpLabel">6 xonali tasdiqlash kodi</label>
+            <div class="tracking-input-row">
+              <input id="otp-code" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="123456" required>
+              <button type="submit" class="primary" data-i18n="otpVerifyBtn">Tasdiqlash va davom etish</button>
+              <button type="button" id="otp-back" class="secondary" data-i18n="otpBackBtn">Orqaga</button>
+            </div>
+          </form>
+          <p class="feedback" id="auth-feedback" role="status"></p>
+        </section>
+
+        <!-- Identified Report Form -->
+        <form class="panel report-form" id="report-form" hidden>
+          <div class="panel-head">
+            <h2 data-i18n="newReportTitle">Yangi murojaat</h2>
+            <span id="verified-reporter-badge" class="status-pill status-resolved"></span>
+          </div>
+
+          <div class="report-identity">
+            <div class="field-stack">
+              <label for="resident-domain" data-i18n="domainLabel">Muammo yo‘nalishi (Open311)</label>
+              <select id="resident-domain">
+                <option value="waste">Chiqindi monitoringi</option>
+                <option value="road_damage">Buzilgan yo‘l va chetlar</option>
+                <option value="street_lighting">Ko‘cha chiroqlari</option>
+                <option value="drainage">Ariq va drenaj</option>
+                <option value="green_space">Yashil hududlar</option>
+              </select>
+            </div>
+            <div class="field-stack">
+              <label for="resident-category" data-i18n="categoryLabel">Aniq turi</label>
+              <select id="resident-category"></select>
+            </div>
+          </div>
+
+          <div class="field-stack">
+            <label for="address" data-i18n="addressLabel">Manzil yoki mo‘ljal</label>
+            <input id="address" data-i18n-placeholder="addressPlaceholder" placeholder="Masalan, Navoiy ko‘chasi, 12-uy yonida" required minlength="5" maxlength="180">
+          </div>
+
+          <div class="map-heading map-heading-flex">
+            <div>
+              <h3 data-i18n="locationHeading">Joylashuv va Geofencing</h3>
+              <p class="muted" id="map-instructions" data-i18n="locationHint">Xaritada joyni bosing yoki strelkalar bilan yurib Enter tugmasini bosing.</p>
+            </div>
+            <div class="region-switch">
+              <label for="region-focus" class="muted" data-i18n="regionLabel">Hudud miqyosi</label>
+              <select id="region-focus">
+                <option value="guliston">Guliston (Mikro)</option>
+                <option value="sirdaryo">Sirdaryo (Mezo)</option>
+                <option value="uzbekistan">O‘zbekiston (Makro)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="resident-map" class="city-map"></div>
+          <div id="geofence-badge" class="geofence-badge" role="status" data-i18n="geofenceRequired">Geofence: Xaritadan nuqta tanlang (majburiy)</div>
+
+          <div class="location-box">
+            <div class="location">
+              <button class="secondary" id="locate" type="button" data-i18n="locateBtn">GPS joylashuvni olish</button>
+              <button class="secondary" id="confirm-gps" type="button" hidden data-i18n="confirmGpsBtn">Qurilma nuqtasini tasdiqlash</button>
+              <button class="secondary" id="clear-point" type="button" hidden data-i18n="clearPointBtn">Nuqtani olib tashlash</button>
+            </div>
+            <span id="coordinates" class="coord-status" role="status"></span>
+          </div>
+
+          <details class="coord-details">
+            <summary data-i18n="manualCoordsSummary">Koordinatani qo‘lda kiritish</summary>
+            <div class="coord-manual-body">
+              <label for="manual-point" data-i18n="manualCoordsLabel">Qo‘lda kiritilgan nuqta GPS o‘rniga ishlatiladi</label>
+              <input id="manual-point" inputmode="text" placeholder="40.49, 68.77">
+            </div>
+          </details>
+
+          <section class="nearby-box" aria-labelledby="nearby-heading">
+            <div class="nearby-head">
+              <div>
+                <h3 id="nearby-heading" data-i18n="nearbyTitle">Yaqin murojaatlar</h3>
+                <p id="nearby-hint" data-i18n="nearbyHintDefault">Tekshirish uchun yo‘nalish, tur va xaritadagi nuqtani tanlang.</p>
+              </div>
+              <button class="secondary" id="find-nearby" type="button" hidden data-i18n="findNearbyBtn">Yaqinini tekshirish</button>
+            </div>
+            <p class="feedback" id="nearby-feedback" role="status"></p>
+            <div id="nearby-results" class="nearby-results" hidden></div>
+            <div class="nearby-selection" id="nearby-selection" hidden>
+              <strong data-i18n="nearbySelectedTitle">Mavjud murojaatga qo‘shilasiz</strong>
+              <button class="secondary small-btn" id="clear-match" type="button" data-i18n="clearMatchBtn">Tanlovni bekor qilish</button>
+            </div>
+            <label class="separate-report"><input id="separate-report" type="checkbox"> <span data-i18n="separateLabel">Bu alohida muammo</span></label>
+          </section>
+
+          <label for="photo" id="photo-label" data-i18n="photoLabel">Muammo rasmi</label>
+          <div class="drop" id="photo-drop">
+            <div class="drop-copy">
+              <strong data-i18n="photoDropTitle">Rasmni shu yerga tashlang yoki fayl tanlang</strong>
+              <p class="muted" id="photo-meta" data-i18n="photoMetaDefault">JPG, PNG, WebP · Katta rasmlar avtomatik 4 MB gacha siqiladi</p>
+            </div>
+            <input id="photo" type="file" accept="image/jpeg,image/png,image/webp" required>
+            <img id="photo-preview" alt="Tanlangan rasm" hidden>
+            <div class="ai-precheck-bar">
+              <button type="button" id="ai-precheck" class="secondary small-btn" hidden data-i18n="aiPrecheckBtn">ResNet-50 / AI bilan tekshirish</button>
+              <div id="ai-precheck-result" class="ai-precheck-result" hidden></div>
+            </div>
+          </div>
+
+          <label for="note"><span data-i18n="noteLabel">Izoh</span> <span class="muted" data-i18n="optionalTag">(ixtiyoriy)</span></label>
+          <textarea id="note" maxlength="600" rows="3" data-i18n-placeholder="notePlaceholder" placeholder="Muammoni tezroq topishga yordam beradigan tafsilotlar"></textarea>
+
+          <label class="consent" id="consent-label" hidden>
+            <input type="checkbox" id="consent" checked>
+            <span data-i18n="consentText">Rasmni ResNet-50 / Gemini AI tahlili va og‘irlik darajasini baholash uchun yuborishga roziman.</span>
+          </label>
+
+          <button class="primary submit-btn" id="send" type="submit" data-i18n="submitBtn">Murojaatni yuborish</button>
+          <div class="feedback-row">
+            <p class="feedback" id="report-feedback" role="status"></p>
+            <button type="button" class="secondary small-btn" id="copy-tracking-id" hidden data-i18n="copyIdBtn">Raqamni nusxalash</button>
+          </div>
+        </form>
+      </div>
+
+      <aside class="guide">
+        <h2 data-i18n="guideTitle">Murojaat qanday ko‘rib chiqiladi?</h2>
+        <ol class="guide-steps">
+          <li><strong data-i18n="guideStep1Title">Identifikatsiya va Geofence</strong><p data-i18n="guideStep1Desc">Tasdiqlangan fuqaro joyni belgilaydi, tizim hudud va yaqin murojaatlarni tekshiradi.</p></li>
+          <li><strong data-i18n="guideStep2Title">AI baholash va brigada</strong><p data-i18n="guideStep2Desc">ResNet-50 / Gemini rasmni tasniflaydi, og‘irlik balli (0–100) hisoblanadi va brigada biriktiriladi.</p></li>
+          <li><strong data-i18n="guideStep3Title">Proof of Work va CleanSpot</strong><p data-i18n="guideStep3Desc">Brigada GPS va "Keyin" rasmini yuklaydi. Operator tasdiqlagach sizga EcoBall beriladi.</p></li>
+        </ol>
+
+        <form id="tracking-form">
+          <label for="tracking-id" data-i18n="trackingLabel">Murojaat holatini tekshirish</label>
+          <div class="tracking-input-row">
+            <input id="tracking-id" required data-i18n-placeholder="trackingPlaceholder" placeholder="Murojaat raqami" maxlength="36">
+            <button type="submit" class="secondary" data-i18n="trackingBtn">Tekshirish</button>
+          </div>
+          <p class="feedback" id="tracking-feedback" role="status"></p>
+          <ol id="tracking-steps" class="tracking-steps tracking-steps-4" hidden aria-label="Murojaat bosqichlari">
+            <li data-step="new"><span class="step-dot" aria-hidden="true">1</span><strong data-i18n="stepNew">Yangi</strong></li>
+            <li data-step="reviewed"><span class="step-dot" aria-hidden="true">2</span><strong data-i18n="stepReviewed">Tasdiqlangan</strong></li>
+            <li data-step="proof_submitted"><span class="step-dot" aria-hidden="true">3</span><strong data-i18n="stepProof">Dalil tekshiruvida</strong></li>
+            <li data-step="resolved"><span class="step-dot" aria-hidden="true">4</span><strong data-i18n="stepResolved">Bartaraf etilgan</strong></li>
+          </ol>
+        </form>
+      </aside>
+    </div>
+  </section>
+
+  <!-- CLEANSPOT 4-TIER REWARDS VIEW -->
+  <section id="cleanspot" hidden>
+    <div class="hero compact">
+      <div class="hero-content">
+        <p class="kicker" data-i18n="cleanspotKicker">CLEANSPOT · 4 DARAJALI RAG‘BATLANTIRISH</p>
+        <h1 data-i18n="cleanspotTitle">EcoBall va hamjamiyat mukofotlari</h1>
+        <p class="hero-lead" data-i18n="cleanspotLead">Har bir tasdiqlangan murojaat (+10), yuqori og‘irlikdagi muammo (+15), tasdiqlangan yechim (+25) va qo‘shimcha dalil (+5) uchun ball to‘plang.</p>
+      </div>
+    </div>
+
+    <div id="cleanspot-auth-notice" class="panel cleanspot-notice" hidden>
+      <p data-i18n="cleanspotNeedAuth">CleanSpot profilingiz va EcoBall balansingizni ko‘rish uchun Aholi bo‘limidan telefon raqamingiz bilan kiring.</p>
+      <button type="button" id="cleanspot-go-auth" class="primary" data-i18n="tabResident">Aholi</button>
+    </div>
+
+    <div id="cleanspot-profile" class="cleanspot-grid" hidden></div>
+
+    <section class="panel cleanspot-board-panel">
+      <h2 data-i18n="cleanspotLeaderboardTitle">Hudud faollari reytingi</h2>
+      <div id="cleanspot-leaderboard"></div>
+    </section>
+  </section>
+
+  <!-- OPEN DATA & MICRO->MACRO ROADMAP VIEW -->
+  <section id="opendata" hidden>
+    <div class="hero compact">
+      <div class="hero-content">
+        <p class="kicker" data-i18n="openDataKicker">OCHIQ STANDART · OPEN311 & GEOJSON</p>
+        <h1 data-i18n="openDataTitle">Ochiq ma’lumotlar va Makro rivojlanish rejasi</h1>
+        <p class="hero-lead" data-i18n="openDataLead">Shaharlararo va respublika miqyosida kengayish uchun standartlashtirilgan, shaxsiy ma’lumotlardan xoli ochiq API.</p>
+      </div>
+    </div>
+
+    <div id="opendata-kpis" class="stats"></div>
+
+    <div class="opendata-grid">
+      <section class="panel">
+        <h2 data-i18n="openDataRoadmapTitle">Mikrodan Makro darajaga kengayish xaritasi</h2>
+        <div class="roadmap-list" id="opendata-roadmap"></div>
+      </section>
+
+      <section class="panel">
+        <h2 data-i18n="openDataApiTitle">Standartlashgan Open311 API nuqtalari</h2>
+        <div class="api-links-list" id="opendata-api-list"></div>
+        <pre id="opendata-preview" class="code-preview" hidden></pre>
+      </section>
+    </div>
+  </section>
+
+  <!-- OPERATOR VIEW -->
+  <section id="operator" hidden>
+    <div class="hero compact">
+      <div class="hero-content">
+        <p class="kicker" data-i18n="operatorKicker">TOZAPULSE · OPERATOR MARKAZI</p>
+        <h1 data-i18n="operatorTitle">Operator ish joyi</h1>
+        <p class="hero-lead" data-i18n="operatorLead">Murojaatlarni tasdiqlash, AI og‘irlik darajasini ko‘rish, Proof of Work dalilini tekshirish va brigada marshrutlari.</p>
+      </div>
+    </div>
+
+    <form id="login-form" class="panel report-form login">
+      <h2 data-i18n="operatorLoginTitle">Operator hisobi</h2>
+      <label for="password" data-i18n="operatorPasswordLabel">Operator paroli</label>
+      <input id="password" type="password" required autocomplete="current-password">
+      <button class="primary" type="submit" data-i18n="operatorLoginBtn">Kirish</button>
+    </form>
+    <p id="operator-feedback" class="feedback" role="status"></p>
+
+    <div id="workspace" hidden>
+      <div class="toolbar workspace-nav">
+        <a href="#queue-title" data-i18n="navQueue">Murojaatlar</a>
+        <a href="#coverage" data-i18n="navMap">Xarita</a>
+        <a href="#routing" data-i18n="navRouting">Marshrut va pilot</a>
+        <div class="workspace-actions">
+          <button id="export-csv" class="secondary" type="button" data-i18n="exportCsv">CSV yuklab olish</button>
+          <button id="refresh" class="secondary" type="button" data-i18n="refreshBtn">Yangilash</button>
+          <button id="logout" class="secondary" type="button" data-i18n="signOut">Chiqish</button>
+        </div>
+      </div>
+
+      <div id="stats" class="stats stats-5" aria-label="Murojaatlar soni"></div>
+
+      <div class="operator-grid">
+        <section class="queue">
+          <div class="queue-header">
+            <div>
+              <h2 id="queue-title" data-i18n="queueTitle">Murojaatlar navbati</h2>
+              <p class="muted" id="vision-status"></p>
+            </div>
+            <div class="service-bar">
+              <button id="check-services" class="secondary" type="button" data-i18n="checkServicesBtn">AI va xizmatlarni tekshirish</button>
+              <span id="service-status" role="status"></span>
+            </div>
+          </div>
+
+          <div class="toolbar filter panel filter-bar">
+            <label for="filter" data-i18n="filterStatusLabel">Holat</label>
+            <select id="filter">
+              <option value="all" data-i18n="filterAllStatuses">Barcha holatlar</option>
+              <option value="new" data-i18n="status_new">Yangi</option>
+              <option value="reviewed" data-i18n="status_reviewed">Tasdiqlangan</option>
+              <option value="proof_submitted" data-i18n="status_proof_submitted">Dalil tekshiruvida</option>
+              <option value="resolved" data-i18n="status_resolved">Bartaraf etilgan</option>
+            </select>
+            <label for="domain-filter" data-i18n="filterDomainLabel">Yo‘nalish</label>
+            <select id="domain-filter"></select>
+            <label for="severity-filter" data-i18n="filterSeverityLabel">Og‘irlik</label>
+            <select id="severity-filter">
+              <option value="all" data-i18n="filterAllSeverities">Barcha darajalar</option>
+              <option value="critical" data-i18n="severity_critical">Kritik</option>
+              <option value="high" data-i18n="severity_high">Yuqori</option>
+              <option value="medium" data-i18n="severity_medium">O‘rtacha</option>
+              <option value="low" data-i18n="severity_low">Past</option>
+            </select>
+            <span id="queue-count" class="muted queue-count"></span>
+          </div>
+
+          <div id="reports"></div>
+        </section>
+
+        <aside class="operator-side">
+          <section id="coverage" class="panel">
+            <h2 data-i18n="coverageTitle">Hudud nazorati</h2>
+            <div class="toolbar side-filters">
+              <input id="area-filter" data-i18n-placeholder="areaSearchPlaceholder" aria-label="Mahalla yoki manzil" placeholder="Mahalla yoki manzil bo‘yicha qidirish">
+              <select id="type-filter" aria-label="Turi"></select>
+            </div>
+            <div class="map-legend" aria-label="Xarita belgilari">
+              <span><i class="legend-dot dot-new"></i><span data-i18n="status_new">Yangi</span></span>
+              <span><i class="legend-dot dot-reviewed"></i><span data-i18n="status_reviewed">Tasdiqlangan</span></span>
+              <span><i class="legend-dot dot-proof"></i><span data-i18n="status_proof_submitted">Dalil tekshiruvida</span></span>
+              <span><i class="legend-dot dot-resolved"></i><span data-i18n="status_resolved">Bartaraf etilgan</span></span>
+              <span><i class="legend-dot dot-hazardous"></i><span data-i18n="severity_critical">Kritik</span></span>
+            </div>
+            <div id="operator-map" class="city-map"></div>
+          </section>
+
+          <details id="routing" class="panel">
+            <summary data-i18n="routingSummary">Marshrut va pilot hisoboti</summary>
+            <div id="logistics"></div>
+          </details>
+        </aside>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="photo-modal" class="photo-modal" aria-labelledby="photo-modal-title">
+  <div class="photo-modal-card">
+    <div class="photo-modal-head">
+      <h3 id="photo-modal-title" data-i18n="lightboxTitle">Murojaat rasmi</h3>
+      <button type="button" id="photo-modal-close" class="secondary small-btn" data-i18n="lightboxClose">Yopish</button>
+    </div>
+    <div class="photo-modal-body">
+      <img id="photo-modal-img" alt="Kattalashtirilgan rasm">
+    </div>
+    <div class="photo-modal-foot">
+      <span id="photo-modal-caption" class="muted"></span>
+      <a id="photo-modal-link" href="#" target="_blank" rel="noopener" data-i18n="lightboxNewTab">Yangi oynada ochish</a>
+    </div>
+  </div>
+</dialog>
+</body>
+</html>

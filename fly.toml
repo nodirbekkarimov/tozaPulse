@@ -6,6 +6,11 @@ primary_region = "fra"
 
 [env]
   NODE_ENV = "production"
+  TOZAPULSE_TRUST_FLY_PROXY = "1"
+
+[[mounts]]
+  source = "tozapulse_data"
+  destination = "/data"
 
 [[services]]
   internal_port = 8080
@@ -18,3 +23,10 @@ primary_region = "fra"
   [[services.ports]]
     port = 443
     handlers = ["tls", "http"]
+
+  [[services.http_checks]]
+    method = "GET"
+    path = "/healthz"
+    interval = "15s"
+    timeout = "3s"
+    grace_period = "15s"

@@ -1,0 +1,230 @@
+import { spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createApp } from './server.mjs';
+
+const browserRoot = mkdtempSync(join(tmpdir(), 'tp-browser-'));
+const uploadBefore = join(browserRoot, 'before.png');
+const uploadAfter = join(browserRoot, 'after.png');
+writeFileSync(uploadBefore, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jG2QAAAAASUVORK5CYII=', 'base64'));
+writeFileSync(uploadAfter, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8zwAAAgEBAScY42YAAAAASUVORK5CYII=', 'base64'));
+
+const password = 'browser-test-password';
+const app = createApp({
+  password,
+  visionKey: 'fixture',
+  resnetEndpoint: 'http://resnet.fixture',
+  resnetFetch: async () => Response.json({
+    model: 'resnet-50',
+    domain: 'road_damage',
+    type: 'curb_damage',
+    size: 'medium',
+    is_valid_issue: true,
+    confidence: 0.9,
+    severity_hint: 70,
+    top_labels: [{ label: 'curb', score: 0.8 }],
+    validation_reason: 'ResNet-50 curb match',
+  }),
+  visionFetch: async () => Response.json({
+    candidates: [{
+      finishReason: 'STOP',
+      content: {
+        parts: [{
+          text: JSON.stringify({
+            is_valid_issue: true,
+            validation_reason: 'Verified civic issue photo.',
+            domain: 'road_damage',
+            type: 'curb_damage',
+            size: 'medium',
+            severity_hint: 75,
+            confidence: 0.92,
+            labels: ['curb damage'],
+          }),
+        }],
+      },
+    }],
+  }),
+});
+
+app.listen(0, '127.0.0.1');
+await once(app, 'listening');
+const base = 'http://127.0.0.1:' + app.address().port;
+const chrome = spawn(
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  ['--headless', '--disable-gpu', '--no-sandbox', '--remote-debugging-port=9230', '--user-data-dir=' + browserRoot, 'about:blank'],
+  { windowsHide: true, stdio: 'ignore' }
+);
+
+let socket;
+const exceptions = [];
+try {
+  let target;
+  for (let i = 0; i < 40 && !target; i++) {
+    try {
+      target = (await (await fetch('http://127.0.0.1:9230/json/list')).json()).find(x => x.type === 'page');
+    } catch {
+      await delay(250);
+    }
+  }
+  assert(target, 'Chrome debugging target');
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await once(socket, 'open');
+
+  let seq = 0;
+  const pending = new Map();
+  socket.addEventListener('message', event => {
+    const data = JSON.parse(event.data);
+    if (data.method === 'Runtime.exceptionThrown') exceptions.push(data.params.exceptionDetails);
+    if (pending.has(data.id)) {
+      const { resolve, reject } = pending.get(data.id);
+      pending.delete(data.id);
+      if (data.error) reject(Error(JSON.stringify(data.error)));
+      else resolve(data.result);
+    }
+  });
+
+  const call = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+
+  async function evaluate(expression) {
+    const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    return result.result.value;
+  }
+
+  async function until(expression) {
+    for (let i = 0; i < 60; i++) {
+      if (await evaluate(expression)) return;
+      await delay(150);
+    }
+    throw Error('Timed out: ' + expression + ' / ' + await evaluate('document.body?.innerText.slice(-600)'));
+  }
+
+  const q = s => 'document.querySelector(' + JSON.stringify(s) + ')';
+  const click = async selector => { await until(q(selector) + ' !== null'); await evaluate(q(selector) + '.click()'); };
+  const fill = (selector, value) => evaluate(`${q(selector)}.value = ${JSON.stringify(value)}; ${q(selector)}.dispatchEvent(new Event('input', { bubbles: true }));`);
+  const selectVal = (selector, value) => evaluate(`${q(selector)}.value = ${JSON.stringify(value)}; ${q(selector)}.dispatchEvent(new Event('change', { bubbles: true }));`);
+  const visible = selector => q(selector) + '?.getClientRects().length > 0';
+
+  async function file(selector, filePath = uploadBefore) {
+    const { root } = await call('DOM.getDocument');
+    const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector });
+    assert(nodeId, 'Missing file input ' + selector);
+    await call('DOM.setFileInputFiles', { nodeId, files: [filePath] });
+  }
+
+  await call('Runtime.enable');
+  await call('Page.enable');
+  await call('Page.navigate', { url: base });
+  await until('document.documentElement.dataset.appReady === "1"');
+  await until(visible('#citizen-auth-panel'));
+
+  // 1. Trilingual switcher check (UZ -> RU -> EN -> UZ)
+  await click('button[data-lang="en"]');
+  await until('document.documentElement.lang === "en"');
+  await click('button[data-lang="ru"]');
+  await until('document.documentElement.lang === "ru"');
+  await click('button[data-lang="uz"]');
+  await until('document.documentElement.lang === "uz"');
+  console.log('Trilingual switcher: OK');
+
+  // 2. Citizen KYC registration & OTP verification
+  await fill('#auth-name', 'Sardor Karimov');
+  await fill('#auth-phone', '+998901234567');
+  await fill('#auth-password', 'citizen123');
+  await click('#auth-submit-btn');
+  await until(visible('#citizen-otp-form'));
+  await click('#citizen-otp-form button[type="submit"]');
+  await until(visible('#report-form'));
+  await until(visible('#resident-map canvas'));
+  console.log('Citizen KYC registration & OTP verification: OK');
+
+  // 3. Geofence & Map & Multi-domain & AI Precheck
+  await selectVal('#resident-domain', 'road_damage');
+  await selectVal('#resident-category', 'curb_damage');
+  await fill('#address', 'Guliston, Mustaqillik 14');
+  await fill('#manual-point', '40.490, 68.780');
+  await until(q('#geofence-badge') + '.classList.contains("is-ok")');
+  await file('#photo', uploadBefore);
+  await until(visible('#ai-precheck'));
+  await click('#ai-precheck');
+  await until(q('#ai-precheck-result') + '.textContent.includes("RESNET50+GEMINI")');
+  await click('#send');
+  await until(q('#tracking-id') + '.value.length === 36');
+  const tracking = await evaluate(q('#tracking-id') + '.value');
+  console.log('Geofence, AI ResNet-50/Gemini precheck, and multi-domain submit: OK');
+
+  // 4. Desktop & Mobile responsive check (zero horizontal overflow)
+  for (const [w, h, mob] of [[1280, 900, false], [390, 844, true]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: mob });
+    await delay(150);
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, `Overflow at ${w}px`);
+  }
+  await call('Emulation.clearDeviceMetricsOverride');
+  console.log('Responsive layout (desktop & 390px mobile): OK');
+
+  // 5. Open Data & CleanSpot tabs
+  await click('#opendata-tab');
+  await until(visible('#opendata-kpis .stat'));
+  await click('#cleanspot-tab');
+  await until(visible('.tier-card'));
+  console.log('OpenData & CleanSpot tabs: OK');
+
+  // 6. Operator review, AI analysis, Crew Proof-of-Work upload + GPS, Operator verification -> CleanSpot points!
+  await click('#operator-tab');
+  await until(visible('#login-form'));
+  await fill('#password', password);
+  await click('#login-form button');
+  await until(visible('.report'));
+
+  await click('.report form button[type="submit"]');
+  await until(visible('.report-actions input'));
+  await fill('.report-actions input', 'Brigada Alpha');
+  await evaluate('[...document.querySelectorAll(".report-actions button")].find(x => x.textContent === "Biriktirish").click()');
+  await until(visible('a[href^="/#brigada="]'));
+
+  const crewUrl = await evaluate(q('a[href^="/#brigada="]') + '.href');
+  await call('Browser.grantPermissions', { origin: base, permissions: ['geolocation'] });
+  await call('Emulation.setGeolocationOverride', { latitude: 40.4902, longitude: 68.7802, accuracy: 10 });
+  await call('Page.navigate', { url: 'about:blank' });
+  await call('Page.navigate', { url: crewUrl });
+  await until('document.querySelector("main h1")?.textContent.includes("Proof of Work")');
+  await evaluate('[...document.querySelectorAll("main button")].find(x => x.textContent.includes("GPS")).click()');
+  await until('document.querySelector("main .coord-status").textContent.includes("Geofence")');
+  await file('main input[type=file]', uploadAfter);
+  await click('main form button[type="submit"]');
+  await until('document.querySelector("main").innerText.includes("operator tekshiruviga yuborildi")');
+  console.log('Crew GPS geofenced Proof-of-Work submission: OK');
+
+  // Back to Operator to verify Proof of Work side-by-side
+  await call('Page.navigate', { url: base + '/' });
+  await until('document.documentElement.dataset.appReady === "1"');
+  await click('#operator-tab');
+  await until(visible('.proof-review-box'));
+  await evaluate('[...document.querySelectorAll(".proof-review-box button")].find(x => x.textContent.includes("tasdiqlash")).click()');
+  await until('document.querySelector(".report").textContent.includes("Bartaraf etilgan")');
+
+  // Check citizen earned CleanSpot points
+  await click('#cleanspot-tab');
+  await until('document.querySelector("#cleanspot-profile").innerText.includes("50 EcoBall") || document.querySelector("#cleanspot-profile").innerText.includes("35 EcoBall")');
+  console.log('Operator Proof-of-Work approval & CleanSpot award: OK');
+
+  assert.equal(exceptions.length, 0, JSON.stringify(exceptions));
+  console.log('All E2E browser checks passed with 0 runtime exceptions!');
+} catch (err) {
+  console.error('BROWSER CHECK FAILED:', err, 'EXCEPTIONS:', JSON.stringify(exceptions, null, 2));
+  process.exitCode = 1;
+} finally {
+  socket?.close();
+  chrome.kill();
+  await app.close();
+  await delay(300);
+  try { rmSync(browserRoot, { recursive: true, force: true }); } catch {}
+}

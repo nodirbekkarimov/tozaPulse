@@ -1,11 +1,17 @@
-*
-!Dockerfile
-!.gitignore
-!fly.toml
-!package.json
-!server.mjs
-!operations.mjs
-!README.md
-!public/
-!src/
-!data/
+# Environments & Secrets
+.env
+.env.*
+!.env.example
+
+# Database & runtime artifacts
+data/*.sqlite*
+*.log
+__pycache__/
+*.pyc
+
+# Dependencies & OS
+node_modules/
+.DS_Store
+Thumbs.db
+tp-browser-*
+tozapulse-*
