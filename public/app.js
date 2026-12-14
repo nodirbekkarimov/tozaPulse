@@ -1,6 +1,7 @@
 import { cityMap } from './map.js';
 import { jobControls, setupLogistics, nearby, copyText } from './dispatch.js';
 import { getLang, setLang, onLangChange, t, formatDate, applyTranslations } from './i18n.js';
+import { startGuide, autoStartGuide, closeGuide } from './guide.js';
 
 const $ = id => document.getElementById(id);
 
@@ -311,13 +312,14 @@ $('citizen-auth-form').addEventListener('submit', async e => {
       pendingOtpPhone = res.phone;
       $('citizen-auth-form').hidden = true;
       $('citizen-otp-form').hidden = false;
-      if (res.pilotOtpCode) {
-        $('pilot-otp-banner').textContent = t('otpPilotBanner', { code: res.pilotOtpCode });
-        $('pilot-otp-banner').hidden = false;
-        $('otp-code').value = res.pilotOtpCode;
+      // Delivery is by SMS. Only a local dev server (no SMS gateway) ever returns the code itself.
+      if (res.devOtpCode) {
+        $('pilot-otp-banner').textContent = t('otpDevBanner', { code: res.devOtpCode });
+        $('otp-code').value = res.devOtpCode;
       } else {
-        $('pilot-otp-banner').hidden = true;
+        $('pilot-otp-banner').textContent = t('otpSentTo', { phone: res.maskedPhone || res.phone });
       }
+      $('pilot-otp-banner').hidden = false;
       $('otp-code').focus();
     } else {
       const res = await api('auth/login', 'POST', {
@@ -1358,6 +1360,7 @@ async function loadReports() {
 
 // Tab Routing
 async function switchTab(tab) {
+  closeGuide(false);
   activeTab = tab;
   $('resident').hidden = tab !== 'resident';
   $('cleanspot').hidden = tab !== 'cleanspot';
@@ -1385,7 +1388,10 @@ async function switchTab(tab) {
     try {
       const session = await api('session');
       setSession(session.authenticated);
-      if (session.authenticated) await loadReports();
+      if (session.authenticated) {
+        await loadReports();
+        autoStartGuide('operator');
+      }
     } catch (error) {
       feedback('operator-feedback', error.message, true);
     }
@@ -1414,6 +1420,7 @@ $('login-form').addEventListener('submit', async event => {
     $('login-form').reset();
     setSession(true);
     await loadReports();
+    autoStartGuide('operator');
   } catch (error) {
     feedback('operator-feedback', error.message, true);
   } finally {
@@ -1623,4 +1630,12 @@ try {
 }
 
 await crewView();
+const isCrewPage = /^#brigada=/.test(window.location.hash);
+if (isCrewPage) autoStartGuide('crew');
+else autoStartGuide('resident');
+
+$('help-btn').addEventListener('click', () => {
+  if (isCrewPage) startGuide('crew');
+  else startGuide(activeTab === 'operator' ? 'operator' : activeTab === 'cleanspot' ? 'cleanspot' : activeTab === 'opendata' ? 'opendata' : 'resident');
+});
 document.documentElement.dataset.appReady = '1';

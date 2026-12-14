@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from './server.mjs';
+import { createEskizSender, createOtpLimiter } from './lib/sms.mjs';
 import { tierForPoints } from './lib/cleanspot.mjs';
 import { computeSeverity } from './lib/ai.mjs';
 import { evaluateGeofence, verifyProofGeofence } from './lib/geofence.mjs';
@@ -16,7 +17,7 @@ const otherPhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAA
 const example = { address: 'Guliston, Navoiy 12', note: 'Konteyner to‘lgan', lat: 40.49, lng: 68.77, photo };
 
 async function start(database, options) {
-  const server = createApp({ password, database, ...options });
+  const server = createApp({ password, database, devOtp: true, autoAnalyze: false, ...options });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -38,8 +39,8 @@ async function registerCitizen(app, { fullName = 'Azizbek Karimov', phone = '+99
   const reg = await app.request('/api/auth/register', 'POST', { fullName, phone, password: pw });
   assert.equal(reg.status, 201);
   const regBody = await reg.json();
-  assert(regBody.pilotOtpCode);
-  const verify = await app.request('/api/auth/verify', 'POST', { phone, code: regBody.pilotOtpCode });
+  assert(regBody.devOtpCode);
+  const verify = await app.request('/api/auth/verify', 'POST', { phone, code: regBody.devOtpCode });
   assert.equal(verify.status, 200);
   const cookie = verify.headers.get('set-cookie').split(';')[0];
   const data = await verify.json();
@@ -289,7 +290,7 @@ test('ResNet-50 + Gemini AI ensemble, live validation endpoint, and severity cal
     },
     async visionFetch(url, options) {
       geminiCalls++;
-      assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent');
+      assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
       assert.equal(options.headers['x-goog-api-key'], 'simulated-key');
       if (geminiCalls === 1) {
         return Response.json({
@@ -382,4 +383,111 @@ test('trilingual API error localization (uz / ru / en) and Fly proxy rate limits
   assert.equal(limited.status, 429);
   assert(Number(limited.headers.get('retry-after')) > 0);
   assert.equal((await submitAs('192.0.2.11')).status, 200);
+});
+
+test('SMS delivery: code goes only to the phone, never into the API response; cooldown and outage are handled', async t => {
+  const sent = [];
+  let failNext = false;
+  const app = await start(':memory:', {
+    devOtp: false,
+    async smsSender(phone, code) {
+      if (failNext) throw new Error('gateway down');
+      sent.push({ phone, code });
+    },
+  });
+  t.after(() => app.close());
+
+  const phone = '+998933334455';
+  const reg = await app.request('/api/auth/register', 'POST', { fullName: 'Dilnoza Rahimova', phone, password: 'secret12' });
+  assert.equal(reg.status, 201);
+  const body = await reg.json();
+  assert.equal('devOtpCode' in body, false);
+  assert.equal('pilotOtpCode' in body, false);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].phone, phone);
+  assert.match(sent[0].code, /^\d{6}$/u);
+
+  // Immediate re-request is throttled to protect the SMS budget
+  const again = await app.request('/api/auth/register', 'POST', { fullName: 'Dilnoza Rahimova', phone, password: 'secret12' });
+  assert.equal(again.status, 429);
+  assert(Number(again.headers.get('retry-after')) > 0);
+
+  // Wrong code rejected, right code (the one delivered by SMS) accepted
+  assert.equal((await app.request('/api/auth/verify', 'POST', { phone, code: '000000' })).status, 400);
+  const ok = await app.request('/api/auth/verify', 'POST', { phone, code: sent[0].code });
+  assert.equal(ok.status, 200);
+
+  // Gateway outage surfaces as 502 and leaves no usable code behind
+  failNext = true;
+  const outage = await app.request('/api/auth/register', 'POST', { fullName: 'Jasur Qodirov', phone: '+998941112233', password: 'secret12' });
+  assert.equal(outage.status, 502);
+  assert.equal((await app.request('/api/auth/verify', 'POST', { phone: '+998941112233', code: '123456' })).status, 400);
+});
+
+test('registration is refused (not faked) when no SMS gateway is configured outside dev mode', async t => {
+  const app = await start(':memory:', { devOtp: false });
+  t.after(() => app.close());
+  const reg = await app.request('/api/auth/register', 'POST', { fullName: 'Test User', phone: '+998901112233', password: 'secret12' });
+  assert.equal(reg.status, 503);
+  const config = await (await app.request('/api/config')).json();
+  assert.equal(config.smsEnabled, false);
+  assert.equal(config.devOtp, false);
+});
+
+test('Eskiz sender logs in, sends, and refreshes an expired token; OTP limiter caps per phone', async () => {
+  const calls = [];
+  let tokens = 0;
+  let rejectOnce = true;
+  const sender = createEskizSender({
+    email: 'ops@example.uz', password: 'pw', from: '4546', template: 'TozaPulse kodi: {code}',
+    async fetchImpl(url, options) {
+      calls.push(url);
+      if (url.endsWith('/auth/login')) { tokens++; return Response.json({ data: { token: 'token-' + tokens } }); }
+      assert.equal(options.body.get('mobile_phone'), '998901234567');
+      assert.equal(options.body.get('message'), 'TozaPulse kodi: 123456');
+      if (rejectOnce) { rejectOnce = false; return new Response(null, { status: 401 }); }
+      assert.equal(options.headers.Authorization, 'Bearer token-2');
+      return Response.json({ status: 'waiting' });
+    },
+  });
+  await sender('+998901234567', '123456');
+  assert.deepEqual(calls.map(u => u.split('/api')[1]), ['/auth/login', '/message/sms/send', '/auth/login', '/message/sms/send']);
+
+  const limiter = createOtpLimiter({ cooldownMs: 10, perPhoneHour: 2, perIpHour: 100 });
+  assert.equal(limiter.check('1.1.1.1', '+998900000001', 0), null);
+  assert.equal(limiter.check('1.1.1.1', '+998900000001', 5)?.reason, 'cooldown');
+  assert.equal(limiter.check('1.1.1.1', '+998900000001', 20), null);
+  assert.equal(limiter.check('1.1.1.1', '+998900000001', 40)?.reason, 'limit');
+});
+
+test('AI analysis runs automatically after a consented report and updates severity', async t => {
+  const app = await start(':memory:', {
+    autoAnalyze: true,
+    visionKey: 'simulated-key',
+    async visionFetch() {
+      return Response.json({
+        candidates: [{
+          finishReason: 'STOP',
+          content: { parts: [{ text: JSON.stringify({
+            is_valid_issue: true, validation_reason: 'Overflowing container.', domain: 'waste', type: 'household',
+            size: 'large', severity_hint: 85, confidence: 0.9, labels: ['container'],
+          }) }] },
+        }],
+      });
+    },
+  });
+  t.after(() => app.close());
+  const { cookie } = await registerCitizen(app);
+  const created = await app.request('/api/reports', 'POST', { ...example, consentProvider: 'gemini' }, cookie);
+  assert.equal(created.status, 201);
+  const op = (await app.request('/api/session', 'POST', { password })).headers.get('set-cookie').split(';')[0];
+  let report;
+  for (let i = 0; i < 40 && !report?.ai_type; i++) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    report = (await (await app.request('/api/reports', 'GET', undefined, op)).json()).reports[0];
+  }
+  assert.equal(report.ai_type, 'household');
+  assert.equal(report.ai_valid, true);
+  assert.equal(report.ai_provider, 'gemini');
+  assert(report.severity_score > 30);
 });

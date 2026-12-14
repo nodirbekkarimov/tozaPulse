@@ -3,6 +3,7 @@ import { DOMAINS, ALL_TYPES, SIZES, STATUSES, SEVERITY_LEVELS, isValidDomain, no
 import { evaluateGeofence, extractJpegExifGps, publicRegions } from './lib/geofence.mjs';
 import { analyzeCivicPhoto, computeSeverity, inspectPhotoBuffer } from './lib/ai.mjs';
 import { initAuth, getCitizenFromRequest, handleAuthRoutes } from './lib/auth.mjs';
+import { createSmsSender, createOtpLimiter } from './lib/sms.mjs';
 import { initCleanSpot, POINT_EVENTS, awardPoints, getCitizenCleanSpotProfile, redeemReward, getLeaderboard } from './lib/cleanspot.mjs';
 import { resolveLang, msg } from './lib/i18n-server.mjs';
 import { createServer } from 'node:http';
@@ -37,6 +38,7 @@ const assets = new Map([
   ['/map.js', ['map.js', 'text/javascript; charset=utf-8']],
   ['/dispatch.js', ['dispatch.js', 'text/javascript; charset=utf-8']],
   ['/i18n.js', ['i18n.js', 'text/javascript; charset=utf-8']],
+  ['/guide.js', ['guide.js', 'text/javascript; charset=utf-8']],
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
@@ -118,11 +120,13 @@ export function createApp({
   database = ':memory:',
   password,
   visionKey = '',
-  model = 'gemini-2.5-flash',
+  model = 'gemini-3.5-flash-lite',
   resnetEndpoint = '',
   hfToken = '',
   serviceScope = 'region',
-  smsUrl = '',
+  smsSender = null,
+  devOtp = false,
+  autoAnalyze = true,
   secureCookies = false,
   trustFlyProxy = false,
   visionFetch = fetch,
@@ -320,6 +324,31 @@ export function createApp({
 
   const aiConfig = { visionKey, model, resnetEndpoint, hfToken, visionFetch, resnetFetch, RequestError };
   const hasAi = Boolean(visionKey || resnetEndpoint || hfToken);
+  const otpLimiter = createOtpLimiter();
+
+  // Runs the AI ensemble in the background right after a report is stored, so operators
+  // see classification, validity and severity without pressing any button.
+  async function autoAnalyzeReport(id) {
+    if (!autoAnalyze || !hasAi || analyzeInProgress.has(id)) return;
+    analyzeInProgress.add(id);
+    try {
+      const row = db.prepare('SELECT photo, mime, domain, reports, created, consent, ai_type, status FROM reports WHERE id = ?').get(id);
+      if (!row || row.consent !== 2 || row.ai_type || row.status !== 'new') return;
+      const ageHours = Math.max(0, (Date.now() - Date.parse(row.created)) / 3_600_000);
+      const a = await analyzeCivicPhoto({ photo: row.photo, mime: row.mime }, { domain: row.domain, reportsCount: row.reports, ageHours }, aiConfig);
+      if (!a) return;
+      db.prepare(`UPDATE reports SET ai_provider = ?, ai_domain = ?, ai_type = ?, ai_size = ?, ai_valid = ?,
+        ai_confidence = ?, ai_validation_note = ?, ai_labels = ?, severity_score = ?, severity_level = ?
+        WHERE id = ? AND ai_type IS NULL AND status = 'new'`).run(
+        a.provider, a.domain, a.type, a.size, Number(Boolean(a.is_valid_issue)), a.confidence,
+        a.validation_reason, JSON.stringify(a.labels), a.severity_score, a.severity_level, id
+      );
+    } catch (error) {
+      console.error('Auto AI analysis failed for', id, error.message);
+    } finally {
+      analyzeInProgress.delete(id);
+    }
+  }
 
   const server = createServer(async (req, res) => {
     const lang = resolveLang(req);
@@ -355,6 +384,8 @@ export function createApp({
             resnet50: Boolean(resnetEndpoint || hfToken),
           },
           serviceScope,
+          smsEnabled: Boolean(smsSender),
+          devOtp: Boolean(devOtp && !smsSender),
           regions: publicRegions(),
           domains: publicDomains(),
         });
@@ -373,7 +404,10 @@ export function createApp({
           RequestError,
           lang,
           secureCookies,
-          smsUrl,
+          smsSender,
+          devOtp,
+          limiter: otpLimiter,
+          ip: clientIp(req) || 'unknown',
         });
       }
 
@@ -692,6 +726,7 @@ export function createApp({
           }
 
           db.exec('COMMIT');
+          if (!match && consent === 2) setImmediate(() => { void autoAnalyzeReport(id); });
           return send(res, match ? 200 : 201, {
             id,
             duplicate: Boolean(match),
@@ -1074,11 +1109,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     password,
     database: resolve(process.env.TOZAPULSE_DB || 'data/tozapulse.sqlite'),
     visionKey: process.env.GEMINI_API_KEY,
-    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     resnetEndpoint: process.env.RESNET50_ENDPOINT || '',
     hfToken: process.env.HF_API_TOKEN || '',
     serviceScope: process.env.TOZAPULSE_SCOPE || 'region',
-    smsUrl: process.env.SMS_PROVIDER_URL || '',
+    smsSender: createSmsSender(process.env),
+    devOtp: process.env.TOZAPULSE_DEV_OTP === '1',
     secureCookies: process.env.SECURE_COOKIES === '1',
     trustFlyProxy,
   });

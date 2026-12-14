@@ -216,8 +216,8 @@ export function setupLogistics(host, api, getReports) {
       '<select data-crew aria-label="Marshrut brigadasi"><option value="">Brigadani tanlang</option></select>' +
     '</div>' +
     '<div data-route class="route-box" aria-live="polite"></div>' +
-    '<h3>Pilot o‘lchovlari</h3>' +
-    '<p>Bir xil hudud va bekatlar uchun eski jadval hamda pilot qatnovining haqiqiy odometr va vaqt yozuvlarini kiriting.</p>' +
+    '<h3>Samaradorlik o‘lchovlari</h3>' +
+    '<p>Bir xil hudud va bekatlar uchun eski jadval hamda yangi marshrutning haqiqiy odometr va vaqt yozuvlarini kiriting.</p>' +
     '<form data-pilot class="toolbar"></form>' +
     '<div data-history aria-live="polite"></div>';
 
@@ -304,9 +304,9 @@ export function setupLogistics(host, api, getReports) {
     ['day', 'Sana', 'date'],
     ['stops', 'Bekatlar soni', 'number'],
     ['baseline', 'Eski jadval, km', 'number'],
-    ['actual', 'Pilot, km', 'number'],
+    ['actual', 'Yangi marshrut, km', 'number'],
     ['base_time', 'Eski jadval, daq.', 'number'],
-    ['actual_time', 'Pilot, daq.', 'number'],
+    ['actual_time', 'Yangi marshrut, daq.', 'number'],
   ]) {
     const label = node('label', title);
     const input = node('input');
@@ -327,7 +327,7 @@ export function setupLogistics(host, api, getReports) {
     const rows = await api('pilots');
     history.replaceChildren();
     if (!rows.length) {
-      history.textContent = 'Pilot o‘lchovlari hali kiritilmagan.';
+      history.textContent = 'Samaradorlik o‘lchovlari hali kiritilmagan.';
       return;
     }
     const totals = rows.reduce((acc, d) => {
@@ -344,7 +344,7 @@ export function setupLogistics(host, api, getReports) {
 
     const summary = node(
       'div',
-      `Jami pilot natijasi (${rows.length} qatnov · ${totals.stops} bekat): ${savedKm.toFixed(1)} km (${savedPct.toFixed(1)}%) va ${savedMin.toFixed(1)} daqiqa tejaldi`,
+      `Jami natija (${rows.length} qatnov · ${totals.stops} bekat): ${savedKm.toFixed(1)} km (${savedPct.toFixed(1)}%) va ${savedMin.toFixed(1)} daqiqa tejaldi`,
       'pilot-summary'
     );
     history.append(summary);
@@ -360,7 +360,7 @@ export function setupLogistics(host, api, getReports) {
     }
   }
 
-  host.append(button('Pilot tarixini ko‘rish', () => show().catch(e => { history.textContent = e.message; })));
+  host.append(button('O‘lchovlar tarixini ko‘rish', () => show().catch(e => { history.textContent = e.message; })));
 
   form.onsubmit = async e => {
     e.preventDefault();

@@ -27,6 +27,7 @@
     </nav>
 
     <div class="top-tools">
+      <button type="button" id="help-btn" class="secondary small-btn help-btn" data-i18n="helpBtn">Yo‘riqnoma</button>
       <div class="lang-switch" role="group" aria-label="Til / Язык / Language">
         <button type="button" data-lang="uz" aria-pressed="true">UZ</button>
         <button type="button" data-lang="ru" aria-pressed="false">RU</button>
@@ -305,7 +306,7 @@
       <div class="toolbar workspace-nav">
         <a href="#queue-title" data-i18n="navQueue">Murojaatlar</a>
         <a href="#coverage" data-i18n="navMap">Xarita</a>
-        <a href="#routing" data-i18n="navRouting">Marshrut va pilot</a>
+        <a href="#routing" data-i18n="navRouting">Marshrut va samaradorlik</a>
         <div class="workspace-actions">
           <button id="export-csv" class="secondary" type="button" data-i18n="exportCsv">CSV yuklab olish</button>
           <button id="refresh" class="secondary" type="button" data-i18n="refreshBtn">Yangilash</button>
@@ -314,6 +315,17 @@
       </div>
 
       <div id="stats" class="stats stats-5" aria-label="Murojaatlar soni"></div>
+
+      <details class="panel help-card" id="operator-help" open>
+        <summary data-i18n="opHelpTitle">Operator uchun qisqa yo‘riqnoma</summary>
+        <ol>
+          <li data-i18n="opHelp1"></li>
+          <li data-i18n="opHelp2"></li>
+          <li data-i18n="opHelp3"></li>
+          <li data-i18n="opHelp4"></li>
+          <li data-i18n="opHelp5"></li>
+        </ol>
+      </details>
 
       <div class="operator-grid">
         <section class="queue">
@@ -371,7 +383,7 @@
           </section>
 
           <details id="routing" class="panel">
-            <summary data-i18n="routingSummary">Marshrut va pilot hisoboti</summary>
+            <summary data-i18n="routingSummary">Marshrut va samaradorlik hisoboti</summary>
             <div id="logistics"></div>
           </details>
         </aside>

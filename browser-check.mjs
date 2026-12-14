@@ -16,6 +16,7 @@ writeFileSync(uploadAfter, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1
 const password = 'browser-test-password';
 const app = createApp({
   password,
+  devOtp: true,
   visionKey: 'fixture',
   resnetEndpoint: 'http://resnet.fixture',
   resnetFetch: async () => Response.json({
@@ -135,6 +136,18 @@ try {
   await until('document.documentElement.lang === "uz"');
   console.log('Trilingual switcher: OK');
 
+  // 1b. First-visit onboarding guide: opens automatically, walks through every step, then stays closed
+  await until(visible('#guide-card'));
+  const guideSteps = await evaluate(q('#guide-progress') + '.textContent.split(" / ")[1]');
+  assert(Number(guideSteps) >= 6, 'resident guide has the full walkthrough');
+  for (let i = 0; i < Number(guideSteps); i++) await click('#guide-next');
+  await until('document.querySelector("#guide-card").hidden === true');
+  await click('#help-btn');
+  await until(visible('#guide-card'));
+  await click('#guide-close');
+  await until('document.querySelector("#guide-card").hidden === true');
+  console.log('Onboarding guide (auto-start, step-through, re-open from help button): OK');
+
   // 2. Citizen KYC registration & OTP verification
   await fill('#auth-name', 'Sardor Karimov');
   await fill('#auth-phone', '+998901234567');
@@ -183,6 +196,11 @@ try {
   await fill('#password', password);
   await click('#login-form button');
   await until(visible('.report'));
+  await until(visible('#guide-card'));
+  assert.equal(await evaluate(q('#guide-title') + '.textContent.length > 0'), true);
+  await click('#guide-close');
+  assert.equal(await evaluate(visible('#operator-help')), true);
+  console.log('Operator onboarding guide and help card: OK');
 
   await click('.report form button[type="submit"]');
   await until(visible('.report-actions input'));
