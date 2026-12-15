@@ -1874,3 +1874,72 @@ button.stat.is-active {
 .op-more-actions[open] .operator-card-controls {
   margin-top: 10px;
 }
+
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  color: var(--green);
+  font-weight: 650;
+  font-size: 0.9rem;
+  text-decoration: underline;
+  justify-self: start;
+  cursor: pointer;
+}
+
+.my-reports-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.my-reports-list {
+  display: grid;
+  gap: 12px;
+}
+
+.my-report-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  background: #fbfdfb;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.my-report-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.my-report-thumb {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
+  cursor: pointer;
+  display: grid;
+}
+
+.my-report-thumb img {
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  display: block;
+}
+
+.my-report-thumb figcaption {
+  padding: 6px 8px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 640px) {
+  .my-report-photos {
+    grid-template-columns: 1fr;
+  }
+}

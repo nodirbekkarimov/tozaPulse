@@ -145,6 +145,7 @@ export function operations({
   isCrewSubmission = false,
   actor = null,
   onAudit = null,
+  onStatusNotify = null,
 }) {
   const fail = message => { throw new RequestError(409, message); };
 
@@ -218,6 +219,7 @@ export function operations({
     }
 
     let auditEntry = null;
+    let notifyPayload = null;
     db.exec('BEGIN IMMEDIATE');
     try {
       const current = getReport.get(id);
@@ -235,6 +237,16 @@ export function operations({
         db.prepare('INSERT INTO crew_links(id, token) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET token = excluded.token')
           .run(id, randomBytes(32).toString('hex'));
         auditEntry = { action: 'crew_assign', targetType: 'report', targetId: id, details: d.crew.trim() };
+        if (current.citizen_id) {
+          notifyPayload = {
+            citizenId: current.citizen_id,
+            event: 'assigned',
+            address: current.address,
+            reportId: id,
+            crew: d.crew.trim(),
+            pointsAwarded: 0,
+          };
+        }
       } else if (action === 'finish') {
         const job = db.prepare('SELECT crew FROM jobs WHERE id = ?').get(id);
         if (!job?.crew || current.status !== 'reviewed') fail('Avval brigada biriktiring.');
@@ -284,14 +296,23 @@ export function operations({
             id
           );
           db.prepare("UPDATE reports SET status = 'resolved' WHERE id = ?").run(id);
+          let resolvedPoints = 0;
           if (current.citizen_id) {
-            awardPoints(db, {
+            resolvedPoints = awardPoints(db, {
               citizenId: current.citizen_id,
               eventType: 'report_resolved',
               points: POINT_EVENTS.report_resolved,
               reportId: id,
               note: current.address,
-            });
+            }).awarded;
+            notifyPayload = {
+              citizenId: current.citizen_id,
+              event: 'resolved',
+              address: current.address,
+              reportId: id,
+              crew: job.crew,
+              pointsAwarded: resolvedPoints,
+            };
           }
           auditEntry = { action: 'report_finish', targetType: 'report', targetId: id, details: current.address };
         }
@@ -305,14 +326,24 @@ export function operations({
           db.prepare("UPDATE jobs SET closed = ?, proof_verified_by = ?, proof_rejection_reason = NULL WHERE id = ?")
             .run(now, verifierLabel, id);
           db.prepare("UPDATE reports SET status = 'resolved' WHERE id = ?").run(id);
+          let resolvedPoints = 0;
           if (current.citizen_id) {
-            awardPoints(db, {
+            resolvedPoints = awardPoints(db, {
               citizenId: current.citizen_id,
               eventType: 'report_resolved',
               points: POINT_EVENTS.report_resolved,
               reportId: id,
               note: current.address,
-            });
+            }).awarded;
+            const jobCrew = db.prepare('SELECT crew FROM jobs WHERE id = ?').get(id)?.crew || '';
+            notifyPayload = {
+              citizenId: current.citizen_id,
+              event: 'resolved',
+              address: current.address,
+              reportId: id,
+              crew: jobCrew,
+              pointsAwarded: resolvedPoints,
+            };
           }
           auditEntry = { action: 'proof_approve', targetType: 'report', targetId: id, details: current.address };
         } else {
@@ -368,6 +399,9 @@ export function operations({
 
     if (auditEntry && !isCrewSubmission) {
       onAudit?.(auditEntry);
+    }
+    if (notifyPayload && !isCrewSubmission) {
+      onStatusNotify?.(notifyPayload);
     }
 
     return send(res, 200, {

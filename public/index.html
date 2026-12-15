@@ -92,6 +92,7 @@
               <input id="auth-phone" type="tel" data-i18n-placeholder="phonePlaceholder" placeholder="+998 90 123 45 67">
             </div>
             <button type="submit" id="auth-submit-btn" class="primary" data-i18n="registerSubmit">Emailga kod olish</button>
+            <button type="button" id="forgot-password-btn" class="link-btn" hidden data-i18n="forgotPasswordBtn">Parolni unutdingizmi?</button>
           </form>
 
           <form id="citizen-otp-form" class="report-form" hidden>
@@ -103,6 +104,38 @@
               <button type="submit" class="primary" data-i18n="otpVerifyBtn">Tasdiqlash va davom etish</button>
               <button type="button" id="otp-resend" class="secondary" data-i18n="otpResendBtn">Kodni qayta yuborish</button>
               <button type="button" id="otp-back" class="secondary" data-i18n="otpBackBtn">Orqaga</button>
+            </div>
+          </form>
+
+          <form id="citizen-reset-request-form" class="report-form" hidden>
+            <h3 data-i18n="resetTitle">Parolni tiklash</h3>
+            <p class="muted" data-i18n="resetLead">Ro‘yxatdan o‘tgan emailingizni kiriting — tiklash kodi yuboramiz.</p>
+            <div class="field-stack">
+              <label for="reset-email" data-i18n="emailLabel">Email manzili</label>
+              <input id="reset-email" type="email" required data-i18n-placeholder="emailPlaceholder" placeholder="azizbek@example.com">
+            </div>
+            <div class="tracking-input-row">
+              <button type="submit" class="primary" data-i18n="resetSendBtn">Tiklash kodini olish</button>
+              <button type="button" id="reset-back-login" class="secondary" data-i18n="resetBackBtn">Kirishga qaytish</button>
+            </div>
+          </form>
+
+          <form id="citizen-reset-confirm-form" class="report-form" hidden>
+            <h3 data-i18n="resetConfirmTitle">Yangi parol o‘rnatish</h3>
+            <p id="reset-otp-banner" class="pilot-summary" hidden></p>
+            <div class="report-identity">
+              <div class="field-stack">
+                <label for="reset-code" data-i18n="otpLabel">6 xonali tasdiqlash kodi</label>
+                <input id="reset-code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" placeholder="123456" required>
+              </div>
+              <div class="field-stack">
+                <label for="reset-new-password" data-i18n="resetNewPwLabel">Yangi parol (kamida 6 belgi)</label>
+                <input id="reset-new-password" type="password" minlength="6" maxlength="128" required>
+              </div>
+            </div>
+            <div class="tracking-input-row">
+              <button type="submit" class="primary" data-i18n="resetSubmitBtn">Parolni yangilash va kirish</button>
+              <button type="button" id="reset-back-email" class="secondary" data-i18n="otpBackBtn">Orqaga</button>
             </div>
           </form>
           <p class="feedback" id="auth-feedback" role="status"></p>
@@ -207,6 +240,15 @@
             <button type="button" class="secondary small-btn" id="copy-tracking-id" hidden data-i18n="copyIdBtn">Raqamni nusxalash</button>
           </div>
         </form>
+
+        <!-- Citizen's Own Reports (with Before / After Proof Photos) -->
+        <section class="panel my-reports-panel" id="my-reports-panel" hidden>
+          <div class="panel-head">
+            <h2 data-i18n="myReportsTitle">Mening murojaatlarim</h2>
+            <button type="button" id="refresh-my-reports" class="secondary small-btn" data-i18n="refreshBtn">Yangilash</button>
+          </div>
+          <div id="my-reports-list" class="my-reports-list"></div>
+        </section>
       </div>
 
       <aside class="guide">

@@ -171,8 +171,9 @@ try {
   await until(q('#ai-precheck-result') + '.textContent.includes("RESNET50+GEMINI")');
   await click('#send');
   await until(q('#tracking-id') + '.value.length === 36');
+  await until(visible('#my-reports-panel .my-report-card'));
   const tracking = await evaluate(q('#tracking-id') + '.value');
-  console.log('Geofence, AI ResNet-50/Gemini precheck, and multi-domain submit: OK');
+  console.log('Geofence, AI ResNet-50/Gemini precheck, and My Reports submit: OK');
 
   // 4. Multi-viewport responsive check across all 4 tabs (zero horizontal overflow)
   async function assertFitsViewport(label) {
@@ -269,10 +270,21 @@ try {
   await evaluate('[...document.querySelectorAll(".proof-review-box button")].find(x => x.textContent.includes("tasdiqlash")).click()');
   await until('document.querySelector(".report").textContent.includes("Bartaraf etilgan")');
 
-  // Check citizen earned CleanSpot points
+  // Check citizen earned CleanSpot points & Before/After photos in My Reports
   await click('#cleanspot-tab');
   await until('document.querySelector("#cleanspot-profile").innerText.includes("50 EcoBall") || document.querySelector("#cleanspot-profile").innerText.includes("35 EcoBall")');
   console.log('Operator Proof-of-Work approval & CleanSpot award: OK');
+
+  await click('#resident-tab');
+  await until('document.querySelectorAll(".my-report-card img").length === 2');
+  await assertFitsViewport('resident-my-reports');
+  await click('#citizen-logout');
+  await until(visible('#citizen-auth-panel'));
+  await click('#auth-mode-login');
+  await until(visible('#forgot-password-btn'));
+  await click('#forgot-password-btn');
+  await until(visible('#citizen-reset-request-form'));
+  console.log('Citizen My Reports Before/After photos & Forgot Password UI: OK');
 
   assert.equal(exceptions.length, 0, JSON.stringify(exceptions));
   console.log('All E2E browser checks passed with 0 runtime exceptions!');

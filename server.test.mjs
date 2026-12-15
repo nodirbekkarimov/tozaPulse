@@ -1069,3 +1069,96 @@ test('Stage 4 Admin confidentiality, decision emails, status checker, direct cre
   const directLogin = await app.request('/api/session', 'POST', { email: 'farruh.op@guliston.uz', password: 'op-password-456' });
   assert.equal(directLogin.status, 200);
 });
+
+test('Citizen My Reports (Before/After photos), auto status emails, and forgot/reset password flow', async t => {
+  const sent = [];
+  const emailSender = async (email, code) => {
+    sent.push({ kind: 'otp', to: email, code });
+    return { channel: 'email', provider: 'mock' };
+  };
+  emailSender.providerName = 'mock';
+  emailSender.sendMail = async mail => {
+    const codeMatch = /\b(\d{6})\b/u.exec(mail.text || '');
+    sent.push({ kind: 'mail', ...mail, code: codeMatch?.[1] || null });
+    return { channel: 'email', provider: 'mock' };
+  };
+
+  const app = await start(':memory:', { devOtp: false, emailSender });
+  t.after(() => app.close());
+
+  // Register & verify citizen 1 via Email OTP
+  const email = 'shahlo@example.uz';
+  const reg1 = await app.request('/api/auth/register', 'POST', { fullName: 'Shahlo Karimova', email, password: 'old-password-1' });
+  assert.equal(reg1.status, 201);
+  const otp1 = sent.find(x => x.kind === 'otp' && x.to === email);
+  const ver1 = await app.request('/api/auth/verify', 'POST', { email, code: otp1.code });
+  assert.equal(ver1.status, 200);
+  const c1Cookie = ver1.headers.get('set-cookie').split(';')[0];
+
+  // Register & verify citizen 2
+  const email2 = 'other@example.uz';
+  await app.request('/api/auth/register', 'POST', { fullName: 'Boshqa Fuqaro', email: email2, password: 'other-password-1' });
+  const otp2 = sent.find(x => x.kind === 'otp' && x.to === email2);
+  const ver2 = await app.request('/api/auth/verify', 'POST', { email: email2, code: otp2.code });
+  const c2Cookie = ver2.headers.get('set-cookie').split(';')[0];
+
+  // Citizen 1 submits a report
+  const repRes = await app.request('/api/reports', 'POST', { ...example, address: 'Guliston, Navbahor 7' }, c1Cookie);
+  assert.equal(repRes.status, 201);
+  const { id } = await repRes.json();
+
+  // /api/reports/mine lists it without proof yet; Before photo returns 200, After proof returns 404
+  const mine1 = await (await app.request('/api/reports/mine', 'GET', undefined, c1Cookie)).json();
+  assert.equal(mine1.reports.length, 1);
+  assert.equal(mine1.reports[0].id, id);
+  assert.equal(mine1.reports[0].hasProof, false);
+  assert.equal((await app.request(`/api/reports/mine/${id}/photo`, 'GET', undefined, c1Cookie)).status, 200);
+  assert.equal((await app.request(`/api/reports/mine/${id}/proof`, 'GET', undefined, c1Cookie)).status, 404);
+
+  // Ownership check: citizen 2 cannot access citizen 1's /api/reports/mine/:id/photo
+  assert.equal((await app.request(`/api/reports/mine/${id}/photo`, 'GET', undefined, c2Cookie)).status, 404);
+
+  // Moderator reviews -> assigns crew -> resolves with proof -> triggers 3 status emails
+  const opCookie = (await app.request('/api/session', 'POST', { adminMode: true, password })).headers.get('set-cookie').split(';')[0];
+  assert.equal((await app.request('/api/reports/' + id, 'PATCH', {
+    domain: 'waste',
+    type: 'household',
+    size: 'medium',
+    status: 'reviewed',
+    version: 1,
+  }, opCookie)).status, 200);
+  assert.equal((await app.request(`/api/jobs/${id}/assign`, 'POST', { version: 2, crew: 'Brigada 3' }, opCookie)).status, 200);
+  assert.equal((await app.request(`/api/jobs/${id}/finish`, 'POST', { version: 3, photo: otherPhoto }, opCookie)).status, 200);
+
+  await new Promise(r => setTimeout(r, 30));
+  const statusMails = sent.filter(x => x.kind === 'mail' && x.to === email && !x.subject.includes('parol'));
+  assert.equal(statusMails.length, 3);
+  assert.match(statusMails[0].text, /\+10 EcoBall/);
+  assert.match(statusMails[1].text, /Brigada 3/);
+  assert.match(statusMails[2].text, /\+25 EcoBall/);
+
+  // Now My Reports shows resolved + hasProof: true + Proof photo returns 200
+  const mine2 = await (await app.request('/api/reports/mine', 'GET', undefined, c1Cookie)).json();
+  assert.equal(mine2.reports[0].status, 'resolved');
+  assert.equal(mine2.reports[0].hasProof, true);
+  assert.equal((await app.request(`/api/reports/mine/${id}/proof`, 'GET', undefined, c1Cookie)).status, 200);
+
+  // Forgot password -> 6-digit code sent via email -> reset invalidates old session & password
+  const forgot = await app.request('/api/auth/forgot-password', 'POST', { email });
+  assert.equal(forgot.status, 200);
+  const resetMail = sent.find(x => x.kind === 'mail' && x.to === email && x.code);
+  assert(resetMail?.code);
+
+  const resetRes = await app.request('/api/auth/reset-password', 'POST', {
+    email,
+    code: resetMail.code,
+    newPassword: 'new-citizen-password-2',
+  });
+  assert.equal(resetRes.status, 200);
+  assert.equal((await resetRes.json()).reset, true);
+
+  // Old cookie & old password rejected; new password succeeds
+  assert.equal((await (await app.request('/api/auth/me', 'GET', undefined, c1Cookie)).json()).authenticated, false);
+  assert.equal((await app.request('/api/auth/login', 'POST', { identifier: email, password: 'old-password-1' })).status, 401);
+  assert.equal((await app.request('/api/auth/login', 'POST', { identifier: email, password: 'new-citizen-password-2' })).status, 200);
+});

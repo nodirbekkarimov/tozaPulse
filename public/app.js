@@ -35,8 +35,10 @@ let config = {
   domains: FALLBACK_DOMAINS,
 };
 let citizen = null;
+let myReports = [];
 let authMode = 'register';
 let pendingOtpEmail = '';
+let pendingResetEmail = '';
 let googleInitialized = false;
 let currentOperator = null;
 let opAuthMode = 'login';
@@ -265,7 +267,10 @@ onLangChange(() => {
   setAuthMode(authMode);
   updateGeofenceBadge();
   syncConsentAndAiText();
-  if (citizen) updateCitizenUI();
+  if (citizen) {
+    updateCitizenUI();
+    renderMyReports();
+  }
   if (activeTab === 'cleanspot') void loadCleanSpot();
   if (activeTab === 'opendata') void loadOpenData();
   if (activeTab === 'operator' && !$('workspace').hidden) {
@@ -279,8 +284,15 @@ onLangChange(() => {
 
 // Citizen Identity (Email OTP + Google Sign-In, No Anonymous)
 function setCitizen(nextCitizen) {
+  const wasAuthed = Boolean(citizen?.verified);
   citizen = nextCitizen;
   updateCitizenUI();
+  if (citizen?.verified && !wasAuthed) {
+    void loadMyReports();
+  } else if (!citizen?.verified) {
+    myReports = [];
+    $('my-reports-list')?.replaceChildren();
+  }
 }
 
 function updateCitizenUI() {
@@ -288,6 +300,7 @@ function updateCitizenUI() {
   $('citizen-pill').hidden = !authed;
   $('citizen-auth-panel').hidden = authed;
   $('report-form').hidden = !authed;
+  $('my-reports-panel').hidden = !authed;
   if (authed) {
     const idLabel = citizen.maskedEmail || citizen.maskedPhone || 'Google';
     $('citizen-pill-name').textContent = citizen.fullName;
@@ -308,6 +321,12 @@ function setAuthMode(mode) {
   $('auth-email').type = isReg ? 'email' : 'text';
   $('auth-email').placeholder = t(isReg ? 'emailPlaceholder' : 'identifierPlaceholder');
   $('auth-submit-btn').textContent = t(isReg ? 'registerSubmit' : 'loginSubmit');
+  $('forgot-password-btn').hidden = isReg;
+  $('citizen-auth-form').hidden = false;
+  $('citizen-otp-form').hidden = true;
+  $('citizen-reset-request-form').hidden = true;
+  $('citizen-reset-confirm-form').hidden = true;
+  $('google-signin-wrap').hidden = !(config.googleEnabled && config.googleClientId);
   feedback('auth-feedback');
 }
 
@@ -393,6 +412,74 @@ function startOtpCooldown(seconds = 60) {
 
 $('auth-mode-register').onclick = () => setAuthMode('register');
 $('auth-mode-login').onclick = () => setAuthMode('login');
+
+$('forgot-password-btn').onclick = () => {
+  $('citizen-auth-form').hidden = true;
+  $('google-signin-wrap').hidden = true;
+  $('citizen-otp-form').hidden = true;
+  $('citizen-reset-confirm-form').hidden = true;
+  $('citizen-reset-request-form').hidden = false;
+  const currentId = $('auth-email').value.trim();
+  if (currentId.includes('@')) $('reset-email').value = currentId;
+  feedback('auth-feedback');
+  $('reset-email').focus();
+};
+
+$('reset-back-login').onclick = () => setAuthMode('login');
+$('reset-back-email').onclick = () => {
+  $('citizen-reset-confirm-form').hidden = true;
+  $('citizen-reset-request-form').hidden = false;
+  feedback('auth-feedback');
+};
+
+$('citizen-reset-request-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('citizen-reset-request-form').querySelector('button[type="submit"]');
+  btn.disabled = true;
+  feedback('auth-feedback');
+  try {
+    const email = $('reset-email').value.trim();
+    const res = await api('auth/forgot-password', 'POST', { email });
+    pendingResetEmail = res.email || email;
+    $('citizen-reset-request-form').hidden = true;
+    $('citizen-reset-confirm-form').hidden = false;
+    if (res.devOtpCode) {
+      $('reset-otp-banner').textContent = t('otpDevBanner', { code: res.devOtpCode });
+      $('reset-code').value = res.devOtpCode;
+    } else {
+      $('reset-otp-banner').textContent = t('resetSentMsg', { email: res.maskedEmail || pendingResetEmail });
+    }
+    $('reset-otp-banner').hidden = false;
+    $('reset-code').focus();
+  } catch (err) {
+    feedback('auth-feedback', err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('citizen-reset-confirm-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('citizen-reset-confirm-form').querySelector('button[type="submit"]');
+  btn.disabled = true;
+  feedback('auth-feedback');
+  try {
+    const res = await api('auth/reset-password', 'POST', {
+      email: pendingResetEmail,
+      code: $('reset-code').value,
+      newPassword: $('reset-new-password').value,
+    });
+    $('citizen-reset-request-form').reset();
+    $('citizen-reset-confirm-form').reset();
+    setAuthMode('login');
+    setCitizen(res.citizen);
+    feedback('report-feedback', t('resetSuccessMsg'));
+  } catch (err) {
+    feedback('auth-feedback', err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
 $('otp-back').onclick = () => {
   stopOtpCooldown();
   $('citizen-otp-form').hidden = true;
@@ -871,6 +958,7 @@ $('report-form').addEventListener('submit', async event => {
       'report-feedback',
       `${report.duplicate ? 'Xabaringiz mavjud murojaatga qo‘shildi.' : 'Murojaatingiz qabul qilindi.'} (${t('severity_' + report.severityLevel)}: ${report.severityScore}/100) · ID: ${report.id}`
     );
+    void loadMyReports();
   } catch (error) {
     if (error.status === 409 && matchToken) resetNearby();
     feedback('report-feedback', error.message, true);
@@ -881,6 +969,78 @@ $('report-form').addEventListener('submit', async event => {
     submitting = false;
   }
 });
+
+$('refresh-my-reports').addEventListener('click', () => { void loadMyReports(); });
+
+function renderMyReports() {
+  const listEl = $('my-reports-list');
+  if (!listEl) return;
+  if (!myReports.length) {
+    listEl.replaceChildren(element('p', t('myReportsEmpty'), 'muted'));
+    return;
+  }
+  listEl.replaceChildren(...myReports.map(r => {
+    const card = element('article', '', 'my-report-card');
+    card.dataset.reportId = r.id;
+
+    const head = element('div', '', 'operator-card-head');
+    head.append(
+      element('strong', r.address),
+      element('span', t('status_' + r.status), 'status-pill status-' + r.status)
+    );
+
+    const pills = element('div', '', 'pill-row');
+    const resolvedType = r.type && r.type !== 'unknown' ? r.type : (r.reportedType || 'unknown');
+    pills.append(
+      element('span', t('domain_' + r.domain), 'status-pill'),
+      element('span', t('type_' + resolvedType), 'status-pill'),
+      element('span', `${t('severity_' + r.severityLevel)} (${r.severityScore})`, 'sev-badge sev-pill-' + r.severityLevel)
+    );
+    if (r.crew) pills.append(element('span', 'Brigada: ' + r.crew, 'crew-chip'));
+
+    const metaRow = element('div', '', 'operator-card-meta');
+    const copyBtn = element('button', t('myReportsCopyId'), 'secondary small-btn');
+    copyBtn.type = 'button';
+    copyBtn.onclick = () => { void copyText(r.id, copyBtn, t('myReportsCopyId')); };
+    metaRow.append(
+      element('span', formatDate(r.created)),
+      r.closed ? element('span', '✓ ' + formatDate(r.closed)) : ''
+    );
+
+    const photos = element('div', '', 'my-report-photos');
+    const makeThumb = (src, labelText) => {
+      const fig = element('figure', '', 'my-report-thumb');
+      const im = element('img');
+      im.src = src;
+      im.alt = labelText;
+      im.loading = 'lazy';
+      fig.append(im, element('figcaption', labelText));
+      fig.onclick = () => openLightbox(src, r.address + ' — ' + labelText, t('status_' + r.status));
+      return fig;
+    };
+    photos.append(makeThumb(`/api/reports/mine/${r.id}/photo`, t('myReportsBefore')));
+    if (r.hasProof) {
+      photos.append(makeThumb(`/api/reports/mine/${r.id}/proof`, t('myReportsAfter')));
+    }
+
+    const actions = element('div', '', 'feedback-row');
+    actions.append(metaRow, copyBtn);
+
+    card.append(head, pills);
+    if (r.note) card.append(element('p', r.note, 'muted'));
+    card.append(photos, actions);
+    return card;
+  }));
+}
+
+async function loadMyReports() {
+  if (!citizen?.verified) return;
+  try {
+    const res = await api('reports/mine');
+    myReports = res.reports || [];
+    renderMyReports();
+  } catch {}
+}
 
 // 4-step Resident Tracking
 function updateTrackingSteps(status) {
@@ -1814,7 +1974,9 @@ async function switchTab(tab) {
     else btn.removeAttribute('aria-current');
   }
 
-  if (tab === 'cleanspot') {
+  if (tab === 'resident' && citizen?.verified) {
+    await loadMyReports();
+  } else if (tab === 'cleanspot') {
     await loadCleanSpot();
   } else if (tab === 'opendata') {
     await loadOpenData();

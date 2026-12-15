@@ -3,7 +3,7 @@ import { DOMAINS, ALL_TYPES, SIZES, STATUSES, SEVERITY_LEVELS, isValidDomain, no
 import { evaluateGeofence, extractJpegExifGps, publicRegions } from './lib/geofence.mjs';
 import { analyzeCivicPhoto, computeSeverity, inspectPhotoBuffer, createAiCache } from './lib/ai.mjs';
 import { initAuth, getCitizenFromRequest, handleAuthRoutes } from './lib/auth.mjs';
-import { createEmailSender } from './lib/email.mjs';
+import { createEmailSender, renderReportStatusEmail } from './lib/email.mjs';
 import { createGoogleTokenVerifier } from './lib/google-auth.mjs';
 import { initOperators, getOperatorFromRequest, logOperatorAction, handleOperatorSessionRoutes, handleOperatorAdminRoutes } from './lib/operators.mjs';
 import { createOtpLimiter } from './lib/sms.mjs';
@@ -339,6 +339,24 @@ export function createApp({
   const hasAi = Boolean(visionKey || resnetEndpoint || hfToken);
   const otpLimiter = createOtpLimiter();
   const googleVerifier = verifyGoogleToken || (googleClientId ? createGoogleTokenVerifier({ clientId: googleClientId }) : null);
+  const appPublicUrl = process.env.PUBLIC_URL || 'https://tozapulse.fly.dev/';
+
+  async function notifyCitizenStatus(payload) {
+    if (!emailSender?.sendMail || !payload?.citizenId) return;
+    try {
+      const recipient = db.prepare('SELECT full_name, email FROM citizens WHERE id = ? AND verified = 1').get(payload.citizenId);
+      if (!recipient?.email) return;
+      const mail = renderReportStatusEmail({
+        ...payload,
+        fullName: recipient.full_name,
+        appUrl: appPublicUrl,
+        lang: payload.lang || 'uz',
+      });
+      await emailSender.sendMail({ to: recipient.email, ...mail });
+    } catch (err) {
+      console.error('Citizen status email failed:', err.message);
+    }
+  }
 
   // Runs the AI ensemble in the background right after a report is stored, so operators
   // see classification, validity and severity without pressing any button.
@@ -783,6 +801,72 @@ export function createApp({
         return send(res, 200, report);
       }
 
+      if (method === 'GET' && path === '/api/reports/mine') {
+        const citizen = getCitizenFromRequest(db, req);
+        if (!citizen) throw new RequestError(401, msg(lang, 'authRequired'));
+        const rows = db.prepare(`
+          WITH mine_ids(canonical_id) AS (
+            SELECT COALESCE(m.parent, r0.id)
+            FROM reports r0
+            LEFT JOIN merged m ON m.child = r0.id
+            WHERE r0.citizen_id = ?
+            UNION
+            SELECT COALESCE(m.parent, o.report_id)
+            FROM report_observations o
+            LEFT JOIN merged m ON m.child = o.report_id
+            WHERE o.citizen_id = ?
+          )
+          SELECT DISTINCT r.id, r.address, r.note, r.domain, r.type, r.reported_type AS reportedType,
+            r.status, r.severity_score AS severityScore, r.severity_level AS severityLevel,
+            r.reports, COALESCE(j.crew, '') AS crew, r.created, r.updated, j.closed,
+            (j.proof IS NOT NULL AND r.status IN ('proof_submitted', 'resolved')) AS hasProof,
+            j.proof_submitted_at AS proofSubmittedAt
+          FROM mine_ids
+          JOIN reports r ON r.id = mine_ids.canonical_id
+          LEFT JOIN jobs j ON j.id = r.id
+          ORDER BY r.created DESC
+          LIMIT 50
+        `).all(citizen.id, citizen.id).map(row => ({
+          ...row,
+          hasProof: Boolean(row.hasProof),
+          proofSubmittedAt: row.proofSubmittedAt || null,
+          closed: row.closed || null,
+        }));
+        return send(res, 200, { reports: rows });
+      }
+
+      const myReportMedia = /^\/api\/reports\/mine\/([a-f0-9-]{36})\/(photo|proof)$/u.exec(path);
+      if (method === 'GET' && myReportMedia) {
+        const citizen = getCitizenFromRequest(db, req);
+        if (!citizen) throw new RequestError(401, msg(lang, 'authRequired'));
+        const [, targetId, mediaKind] = myReportMedia;
+        const owns = db.prepare(`
+          SELECT 1 FROM reports r0 LEFT JOIN merged m ON m.child = r0.id
+          WHERE r0.citizen_id = ? AND COALESCE(m.parent, r0.id) = ?
+          UNION
+          SELECT 1 FROM report_observations o LEFT JOIN merged m ON m.child = o.report_id
+          WHERE o.citizen_id = ? AND COALESCE(m.parent, o.report_id) = ?
+          LIMIT 1
+        `).get(citizen.id, targetId, citizen.id, targetId);
+        if (!owns) throw new RequestError(404, msg(lang, 'reportNotFound'));
+
+        if (mediaKind === 'photo') {
+          const photo = db.prepare('SELECT photo, mime FROM reports WHERE id = ?').get(targetId);
+          if (!photo) throw new RequestError(404, msg(lang, 'reportNotFound'));
+          res.writeHead(200, { 'Content-Type': photo.mime });
+          return res.end(photo.photo);
+        }
+
+        const proof = db.prepare(`
+          SELECT j.proof, j.mime FROM jobs j
+          JOIN reports r ON r.id = j.id
+          WHERE j.id = ? AND j.proof IS NOT NULL AND r.status IN ('proof_submitted', 'resolved')
+        `).get(targetId);
+        if (!proof) throw new RequestError(404, msg(lang, 'notFound'));
+        res.writeHead(200, { 'Content-Type': proof.mime });
+        return res.end(proof.proof);
+      }
+
       const crewRoute = /^\/api\/crew\/([a-f0-9]{64})(?:\/(photo))?$/u.exec(path);
       if (crewRoute) {
         const [, crewToken, crewAction] = crewRoute;
@@ -931,6 +1015,7 @@ export function createApp({
           isCrewSubmission: false,
           actor: operator,
           onAudit: entry => logOperatorAction(db, operator, entry),
+          onStatusNotify: payload => { void notifyCitizenStatus({ ...payload, lang }); },
         });
       }
 
@@ -1086,6 +1171,7 @@ export function createApp({
         });
         const now = new Date().toISOString();
 
+        let awardedTotal = 0;
         db.exec('BEGIN IMMEDIATE');
         try {
           const result = db.prepare(`
@@ -1097,21 +1183,21 @@ export function createApp({
 
           // CleanSpot reward on first verification (`new` -> `reviewed`)
           if (report.status === 'new' && data.status === 'reviewed' && report.citizen_id) {
-            awardPoints(db, {
+            awardedTotal += awardPoints(db, {
               citizenId: report.citizen_id,
               eventType: 'report_verified',
               points: POINT_EVENTS.report_verified,
               reportId: id,
               note: report.address,
-            });
+            }).awarded;
             if (sev.level === 'high' || sev.level === 'critical' || type === 'hazardous') {
-              awardPoints(db, {
+              awardedTotal += awardPoints(db, {
                 citizenId: report.citizen_id,
                 eventType: 'severity_bonus',
                 points: POINT_EVENTS.severity_bonus,
                 reportId: id,
                 note: `${domain}:${type} (${sev.level})`,
-              });
+              }).awarded;
             }
           }
 
@@ -1119,6 +1205,16 @@ export function createApp({
         } catch (error) {
           db.exec('ROLLBACK');
           throw error;
+        }
+        if (report.status === 'new' && data.status === 'reviewed' && report.citizen_id) {
+          void notifyCitizenStatus({
+            citizenId: report.citizen_id,
+            event: 'reviewed',
+            address: report.address,
+            reportId: id,
+            pointsAwarded: awardedTotal,
+            lang,
+          });
         }
         logOperatorAction(db, operator, {
           action: 'report_review',
