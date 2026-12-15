@@ -337,7 +337,8 @@ $('otp-resend').onclick = async () => {
       $('pilot-otp-banner').textContent = t('otpDevBanner', { code: res.devOtpCode });
       $('otp-code').value = res.devOtpCode;
     } else {
-      $('pilot-otp-banner').textContent = t('otpResentMsg', { phone: res.maskedPhone || res.phone });
+      const key = res.channel === 'telegram' ? 'otpResentTelegram' : 'otpResentMsg';
+      $('pilot-otp-banner').textContent = t(key, { phone: res.maskedPhone || res.phone });
     }
     $('pilot-otp-banner').hidden = false;
     startOtpCooldown(res.cooldownSeconds || 60);
@@ -367,7 +368,8 @@ $('citizen-auth-form').addEventListener('submit', async e => {
         $('pilot-otp-banner').textContent = t('otpDevBanner', { code: res.devOtpCode });
         $('otp-code').value = res.devOtpCode;
       } else {
-        $('pilot-otp-banner').textContent = t('otpSentTo', { phone: res.maskedPhone || res.phone });
+        const key = res.channel === 'telegram' ? 'otpSentTelegram' : 'otpSentTo';
+        $('pilot-otp-banner').textContent = t(key, { phone: res.maskedPhone || res.phone });
       }
       $('pilot-otp-banner').hidden = false;
       startOtpCooldown(60);
@@ -1499,8 +1501,8 @@ $('check-services').onclick = async () => {
   $('service-status').textContent = '…';
   try {
     const { gemini, resnet50, sms, routing } = await api('services');
-    const labels = { ok: 'ok', unconfigured: 'off', unavailable: 'down', rejected: '403' };
-    $('service-status').textContent = `ResNet-50: ${labels[resnet50]} · Gemini: ${labels[gemini]} · SMS: ${labels[sms]} · OSRM: ${labels[routing]}`;
+    const labels = { ok: 'ok', unconfigured: 'off', unavailable: 'down', rejected: '403', low_balance: 'balans 0' };
+    $('service-status').textContent = `ResNet-50: ${labels[resnet50] || resnet50} · Gemini: ${labels[gemini] || gemini} · OTP: ${labels[sms] || sms} · OSRM: ${labels[routing] || routing}`;
   } catch (err) {
     $('service-status').textContent = err.message;
   } finally {

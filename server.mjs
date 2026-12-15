@@ -396,6 +396,7 @@ export function createApp({
           },
           serviceScope,
           smsEnabled: Boolean(smsSender),
+          otpProvider: smsSender?.providerName ?? null,
           devOtp: Boolean(devOtp && !smsSender),
           regions: publicRegions(serviceScope),
           domains: publicDomains(),

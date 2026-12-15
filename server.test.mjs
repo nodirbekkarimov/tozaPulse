@@ -6,7 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from './server.mjs';
-import { createEskizSender, createPlayMobileSender, createOtpLimiter } from './lib/sms.mjs';
+import {
+  createEskizSender,
+  createPlayMobileSender,
+  createTelegramGatewaySender,
+  createSmsSender,
+  createOtpLimiter,
+} from './lib/sms.mjs';
 import { safeParseJson } from './lib/ai.mjs';
 import { tierForPoints } from './lib/cleanspot.mjs';
 import { computeSeverity } from './lib/ai.mjs';
@@ -612,4 +618,82 @@ test('AI resilience: transient 503 retry, fallback model on 404, fenced JSON, ha
   const retried = await retry.json();
   assert.equal(retried.ai_status, 'done');
   assert.equal(retried.ai_type, 'lamp_out');
+});
+
+test('Telegram Gateway sender sends verification codes and reports health states', async () => {
+  const requests = [];
+  let healthResponse = { ok: false, error: 'BALANCE_NOT_ENOUGH' };
+
+  const sender = createTelegramGatewaySender({
+    token: 'tg-test-token',
+    ttl: 300,
+    fetchImpl: async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : null;
+      requests.push({ url, auth: init.headers?.Authorization, body });
+      if (url.endsWith('/checkSendAbility')) {
+        return new Response(JSON.stringify(healthResponse), { status: 200 });
+      }
+      if (url.endsWith('/sendVerificationMessage')) {
+        return new Response(JSON.stringify({ ok: true, result: { request_id: 'req-42' } }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    },
+  });
+
+  assert.equal(sender.providerName, 'telegram_gateway');
+  assert.equal(await sender.checkHealth(), 'low_balance');
+
+  healthResponse = { ok: true, result: { request_id: 'check-1' } };
+  assert.equal(await sender.checkHealth(), 'ok');
+
+  healthResponse = { ok: false, error: 'UNAUTHORIZED' };
+  assert.equal(await sender.checkHealth(), 'rejected');
+
+  const delivery = await sender('+998901112233', '654321');
+  assert.deepEqual(delivery, { channel: 'telegram', provider: 'telegram_gateway', requestId: 'req-42' });
+  const sendReq = requests.find(r => r.url.endsWith('/sendVerificationMessage'));
+  assert.equal(sendReq.auth, 'Bearer tg-test-token');
+  assert.deepEqual(sendReq.body, { phone_number: '+998901112233', code: '654321', ttl: 300 });
+});
+
+test('hybrid auto OTP sender falls back from Telegram Gateway to Eskiz on error', async () => {
+  const calls = [];
+  const sender = createSmsSender(
+    {
+      SMS_PROVIDER: 'auto',
+      TELEGRAM_GATEWAY_TOKEN: 'tg-token',
+      ESKIZ_EMAIL: 'bot@eskiz.uz',
+      ESKIZ_PASSWORD: 'secret',
+      ESKIZ_FROM: '4546',
+      SMS_TEMPLATE: 'Kod: {code}',
+    },
+    async (url, init = {}) => {
+      calls.push(url);
+      if (url.includes('gatewayapi.telegram.org/sendVerificationMessage')) {
+        return new Response(JSON.stringify({ ok: false, error: 'BALANCE_NOT_ENOUGH' }), { status: 200 });
+      }
+      if (url.includes('gatewayapi.telegram.org/checkSendAbility')) {
+        return new Response(JSON.stringify({ ok: false, error: 'BALANCE_NOT_ENOUGH' }), { status: 200 });
+      }
+      if (url.endsWith('/auth/login')) {
+        return new Response(JSON.stringify({ data: { token: 'eskiz-jwt' } }), { status: 200 });
+      }
+      if (url.endsWith('/message/sms/send')) {
+        assert.equal(init.headers.Authorization, 'Bearer eskiz-jwt');
+        return new Response(JSON.stringify({ id: 'sms-1', status: 'waiting' }), { status: 200 });
+      }
+      if (url.endsWith('/auth/user')) {
+        return new Response(JSON.stringify({ data: { id: 1 } }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }
+  );
+
+  assert.equal(sender.providerName, 'telegram_gateway+eskiz');
+  const delivery = await sender('+998901112233', '123456');
+  assert.equal(delivery.channel, 'sms');
+  assert.equal(delivery.provider, 'eskiz');
+  assert.ok(calls.some(u => u.includes('gatewayapi.telegram.org/sendVerificationMessage')));
+  assert.ok(calls.some(u => u.endsWith('/message/sms/send')));
+  assert.equal(await sender.checkHealth(), 'ok');
 });

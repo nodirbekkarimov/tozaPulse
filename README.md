@@ -35,8 +35,9 @@ TOZAPULSE_DEV_OTP=1 node server.mjs
 - `GEMINI_MODEL` — standart `gemini-3.5-flash-lite`
 - `RESNET50_ENDPOINT` — ixtiyoriy PyTorch ResNet-50 mikroservis manzili (masalan, `http://127.0.0.1:8000`)
 - `HF_API_TOKEN` — ixtiyoriy Hugging Face `microsoft/resnet-50` Inference API tokeni
-- `SMS_PROVIDER` — `eskiz`, `playmobile`, `twilio` yoki `webhook` (ko‘rsatilmasa kalitlar bo‘yicha avtomatik aniqlanadi)
-- `ESKIZ_EMAIL`, `ESKIZ_PASSWORD`, `ESKIZ_FROM` (standart `4546`) — Eskiz.uz SMS shlyuzi
+- `SMS_PROVIDER` — `auto` (standart: avval Telegram Gateway, xatoda SMS), `telegram`, `eskiz`, `playmobile`, `twilio` yoki `webhook`
+- `TELEGRAM_GATEWAY_TOKEN`, `TELEGRAM_GATEWAY_TTL` (standart `600`) — Telegram Gateway API orqali tasdiqlash kodi (asosiy kanal)
+- `ESKIZ_EMAIL`, `ESKIZ_PASSWORD`, `ESKIZ_FROM` (standart `4546`) — Eskiz.uz SMS shlyuzi (zaxira yoki asosiy)
 - `PLAYMOBILE_LOGIN`, `PLAYMOBILE_PASSWORD`, `PLAYMOBILE_ORIGINATOR` (standart `3700`) — PlayMobile SMS shlyuzi
 - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` / `TWILIO_MESSAGING_SERVICE_SID` — Twilio SMS shlyuzi
 - `SMS_PROVIDER_URL` — umumiy JSON webhook SMS shlyuzi (`{ phone, code, message }`)
