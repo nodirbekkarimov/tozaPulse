@@ -3,7 +3,10 @@ import { DOMAINS, ALL_TYPES, SIZES, STATUSES, SEVERITY_LEVELS, isValidDomain, no
 import { evaluateGeofence, extractJpegExifGps, publicRegions } from './lib/geofence.mjs';
 import { analyzeCivicPhoto, computeSeverity, inspectPhotoBuffer, createAiCache } from './lib/ai.mjs';
 import { initAuth, getCitizenFromRequest, handleAuthRoutes } from './lib/auth.mjs';
-import { createSmsSender, createOtpLimiter } from './lib/sms.mjs';
+import { createEmailSender } from './lib/email.mjs';
+import { createGoogleTokenVerifier } from './lib/google-auth.mjs';
+import { initOperators, getOperatorFromRequest, logOperatorAction, handleOperatorSessionRoutes, handleOperatorAdminRoutes } from './lib/operators.mjs';
+import { createOtpLimiter } from './lib/sms.mjs';
 import { initCleanSpot, POINT_EVENTS, awardPoints, getCitizenCleanSpotProfile, redeemReward, getLeaderboard } from './lib/cleanspot.mjs';
 import { resolveLang, msg } from './lib/i18n-server.mjs';
 import { createServer } from 'node:http';
@@ -125,7 +128,9 @@ export function createApp({
   resnetEndpoint = '',
   hfToken = '',
   serviceScope = 'city',
-  smsSender = null,
+  emailSender = null,
+  googleClientId = '',
+  verifyGoogleToken = null,
   devOtp = false,
   autoAnalyze = true,
   retryDelayMs = 350,
@@ -157,6 +162,7 @@ export function createApp({
   initOperations(db);
   initAuth(db);
   initCleanSpot(db);
+  initOperators(db);
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -273,7 +279,6 @@ export function createApp({
     ORDER BY created, id LIMIT 2
   `);
 
-  const sessions = new Map();
   const analyzeInProgress = new Set();
   const loginAttempts = new Map();
   const residentAttempts = new Map();
@@ -315,12 +320,11 @@ export function createApp({
     for (const [ip, entry] of loginAttempts) {
       if (entry.resetAt <= now) loginAttempts.delete(ip);
     }
+    try { db.prepare('DELETE FROM operator_sessions WHERE expires_at <= ?').run(now); } catch {}
   }
   const pruneTimer = setInterval(() => pruneLoginAttempts(Date.now()), loginWindowMs);
   pruneTimer.unref();
 
-  const sessionAge = 8 * 60 * 60 * 1000;
-  const cookieSuffix = '; Path=/; HttpOnly; SameSite=Strict' + (secureCookies ? '; Secure' : '');
   const send = (res, status, data) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(data));
@@ -330,6 +334,7 @@ export function createApp({
   const aiConfig = { visionKey, model, fallbackModel, resnetEndpoint, hfToken, visionFetch, resnetFetch, RequestError, cache: aiCache, retryDelayMs };
   const hasAi = Boolean(visionKey || resnetEndpoint || hfToken);
   const otpLimiter = createOtpLimiter();
+  const googleVerifier = verifyGoogleToken || (googleClientId ? createGoogleTokenVerifier({ clientId: googleClientId }) : null);
 
   // Runs the AI ensemble in the background right after a report is stored, so operators
   // see classification, validity and severity without pressing any button.
@@ -365,7 +370,11 @@ export function createApp({
     const lang = resolveLang(req);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self' https://router.project-osrm.org; img-src 'self' data: https://tile.openstreetmap.org; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://router.project-osrm.org https://accounts.google.com/gsi/; img-src 'self' data: https://tile.openstreetmap.org https://lh3.googleusercontent.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    );
 
     try {
       const urlObj = new URL(req.url, 'http://localhost');
@@ -395,9 +404,11 @@ export function createApp({
             resnet50: Boolean(resnetEndpoint || hfToken),
           },
           serviceScope,
-          smsEnabled: Boolean(smsSender),
-          otpProvider: smsSender?.providerName ?? null,
-          devOtp: Boolean(devOtp && !smsSender),
+          emailEnabled: Boolean(emailSender),
+          emailProvider: emailSender?.providerName ?? null,
+          googleEnabled: Boolean(googleVerifier),
+          googleClientId: googleClientId || null,
+          devOtp: Boolean(devOtp && !emailSender),
           regions: publicRegions(serviceScope),
           domains: publicDomains(),
         });
@@ -416,7 +427,8 @@ export function createApp({
           RequestError,
           lang,
           secureCookies,
-          smsSender,
+          emailSender,
+          googleVerifier,
           devOtp,
           limiter: otpLimiter,
           ip: clientIp(req) || 'unknown',
@@ -809,43 +821,45 @@ export function createApp({
         });
       }
 
-      // Operator Authentication
-      const token = req.headers.cookie?.match(/(?:^|;\s*)tozapulse=([a-f0-9]{64})(?:;|$)/u)?.[1];
-      const authenticated = (sessions.get(token) ?? 0) > Date.now();
+      // Operator Authentication & Registration (no SMS required)
+      if (path === '/api/operators/register' || path === '/api/session') {
+        return await handleOperatorSessionRoutes({
+          db,
+          path,
+          method,
+          req,
+          res,
+          readJson: (r, lim) => readJson(r, lim, lang),
+          send,
+          RequestError,
+          lang,
+          secureCookies,
+          masterPassword: password,
+          loginAttempts,
+          loginLimit,
+          loginWindowMs,
+          ip: clientIp(req) || 'unknown',
+        });
+      }
 
-      if (method === 'POST' && path === '/api/session') {
-        const data = await readJson(req, 4096, lang);
-        const now = Date.now();
-        pruneLoginAttempts(now);
-        const ip = clientIp(req) || 'unknown';
-        let entry = loginAttempts.get(ip);
-        if (!entry || now >= entry.resetAt) {
-          entry = { count: 0, resetAt: now + loginWindowMs };
-          loginAttempts.set(ip, entry);
-        }
-        if (entry.count >= loginLimit) {
-          const retryAfter = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-          throw new RequestError(429, msg(lang, 'loginRateLimit'), { 'Retry-After': String(retryAfter) });
-        }
-        if (typeof data.password !== 'string' || !timingSafeEqual(digest(password), digest(data.password))) {
-          entry.count++;
-          throw new RequestError(401, msg(lang, 'badLogin'));
-        }
-        loginAttempts.delete(ip);
-        for (const [id, expires] of sessions) if (expires <= now) sessions.delete(id);
-        if (token) sessions.delete(token);
-        const id = randomBytes(32).toString('hex');
-        sessions.set(id, now + sessionAge);
-        res.setHeader('Set-Cookie', 'tozapulse=' + id + '; Max-Age=' + sessionAge / 1000 + cookieSuffix);
-        return send(res, 200, { authenticated: true });
+      const operator = getOperatorFromRequest(db, req);
+      if (!operator && path.startsWith('/api/')) throw new RequestError(401, msg(lang, 'operatorAuthRequired'));
+
+      if (path === '/api/operators' || path.startsWith('/api/operators/')) {
+        return await handleOperatorAdminRoutes({
+          db,
+          actor: operator,
+          path,
+          method,
+          urlObj,
+          req,
+          res,
+          readJson: (r, lim) => readJson(r, lim, lang),
+          send,
+          RequestError,
+          lang,
+        });
       }
-      if (method === 'GET' && path === '/api/session') return send(res, 200, { authenticated });
-      if (method === 'DELETE' && path === '/api/session') {
-        sessions.delete(token);
-        res.setHeader('Set-Cookie', 'tozapulse=; Max-Age=0' + cookieSuffix);
-        return send(res, 200, { authenticated: false });
-      }
-      if (!authenticated && path.startsWith('/api/')) throw new RequestError(401, msg(lang, 'operatorAuthRequired'));
 
       if (method === 'GET' && path === '/api/services') {
         async function check(url, options = {}) {
@@ -882,13 +896,14 @@ export function createApp({
           return 'unconfigured';
         };
 
-        const [gemini, resnet50, sms, routing] = await Promise.all([
+        const [gemini, resnet50, email, routing] = await Promise.all([
           visionKey ? check('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model), { headers: { 'x-goog-api-key': visionKey } }) : 'unconfigured',
           checkResnet(),
-          smsSender?.checkHealth ? smsSender.checkHealth() : (smsSender ? 'ok' : 'unconfigured'),
+          emailSender?.checkHealth ? emailSender.checkHealth() : (emailSender ? 'ok' : 'unconfigured'),
           check('https://router.project-osrm.org/route/v1/driving/68.78,40.49;68.79,40.50?overview=false'),
         ]);
-        return send(res, 200, { gemini, resnet50, sms, routing });
+        const google = googleVerifier ? 'ok' : 'unconfigured';
+        return send(res, 200, { gemini, resnet50, email, google, routing });
       }
 
       if (path.startsWith('/api/jobs/') || path === '/api/pilots') {
@@ -907,6 +922,8 @@ export function createApp({
           aiConfig,
           lang,
           isCrewSubmission: false,
+          actor: operator,
+          onAudit: entry => logOperatorAction(db, operator, entry),
         });
       }
 
@@ -1018,6 +1035,12 @@ export function createApp({
             report.version
           );
           if (!result.changes) throw new RequestError(409, 'Murojaat yangilandi. Ro‘yxatni qayta yuklang.');
+          logOperatorAction(db, operator, {
+            action: 'ai_retry',
+            targetType: 'report',
+            targetId: id,
+            details: `${assessment.domain}:${assessment.type}`,
+          });
           return send(res, 200, decorate(db, getReport.get(id)));
         } catch (error) {
           if (!(error instanceof RequestError)) {
@@ -1090,6 +1113,12 @@ export function createApp({
           db.exec('ROLLBACK');
           throw error;
         }
+        logOperatorAction(db, operator, {
+          action: 'report_review',
+          targetType: 'report',
+          targetId: id,
+          details: `${domain}:${type} (${data.status})`,
+        });
         return send(res, 200, decorate(db, getReport.get(id)));
       }
 
@@ -1131,7 +1160,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     resnetEndpoint: process.env.RESNET50_ENDPOINT || '',
     hfToken: process.env.HF_API_TOKEN || '',
     serviceScope: process.env.TOZAPULSE_SCOPE || 'city',
-    smsSender: createSmsSender(process.env),
+    emailSender: createEmailSender(process.env),
+    googleClientId: process.env.GOOGLE_CLIENT_ID || '',
     devOtp: process.env.TOZAPULSE_DEV_OTP === '1',
     secureCookies: process.env.SECURE_COOKIES === '1',
     trustFlyProxy,

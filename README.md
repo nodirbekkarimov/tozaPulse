@@ -35,14 +35,13 @@ TOZAPULSE_DEV_OTP=1 node server.mjs
 - `GEMINI_MODEL` — standart `gemini-3.5-flash-lite`
 - `RESNET50_ENDPOINT` — ixtiyoriy PyTorch ResNet-50 mikroservis manzili (masalan, `http://127.0.0.1:8000`)
 - `HF_API_TOKEN` — ixtiyoriy Hugging Face `microsoft/resnet-50` Inference API tokeni
-- `SMS_PROVIDER` — `auto` (standart: avval Telegram Gateway, xatoda SMS), `telegram`, `eskiz`, `playmobile`, `twilio` yoki `webhook`
-- `TELEGRAM_GATEWAY_TOKEN`, `TELEGRAM_GATEWAY_TTL` (standart `600`) — Telegram Gateway API orqali tasdiqlash kodi (asosiy kanal)
-- `ESKIZ_EMAIL`, `ESKIZ_PASSWORD`, `ESKIZ_FROM` (standart `4546`) — Eskiz.uz SMS shlyuzi (zaxira yoki asosiy)
-- `PLAYMOBILE_LOGIN`, `PLAYMOBILE_PASSWORD`, `PLAYMOBILE_ORIGINATOR` (standart `3700`) — PlayMobile SMS shlyuzi
-- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` / `TWILIO_MESSAGING_SERVICE_SID` — Twilio SMS shlyuzi
-- `SMS_PROVIDER_URL` — umumiy JSON webhook SMS shlyuzi (`{ phone, code, message }`)
-- `SMS_TEMPLATE` — SMS matni shabloni (standart `TozaPulse tasdiqlash kodi: {code}`)
-- `TOZAPULSE_DEV_OTP` — faqat mahalliy ishlab chiqish va avtomatik testlar uchun (`1` bo‘lsa SMS shlyuzsiz OTP kodni API javobida qaytaradi; production da o‘chirilgan)
+- `EMAIL_PROVIDER` — `resend`, `brevo`, `smtp` yoki `webhook` (ko‘rsatilmasa kalitlar bo‘yicha avtomatik tanlanadi)
+- `RESEND_API_KEY`, `EMAIL_FROM` — Resend API orqali email tasdiqlash kodi
+- `BREVO_API_KEY`, `EMAIL_FROM` — Brevo API orqali email tasdiqlash kodi
+- `SMTP_HOST`, `SMTP_PORT` (standart `465`), `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` — tashqi kutubxonasiz SMTP (TLS/STARTTLS) orqali email yuborish
+- `GOOGLE_CLIENT_ID` — Google Identity Services orqali «Google bilan kirish» tugmasi uchun OAuth 2.0 Client ID
+- `OPERATOR_PASSWORD` — Bosh Administrator (Super Admin) paroli (yangi operatorlarni tasdiqlash va audit nazorati uchun)
+- `TOZAPULSE_DEV_OTP` — faqat mahalliy ishlab chiqish va avtomatik testlar uchun (`1` bo‘lsa email shlyuzsiz OTP kodni API javobida qaytaradi; production da o‘chirilgan)
 - `TOZAPULSE_SCOPE` — standart `city` (Guliston shahri; kelajakda `region` yoki `republic` ga oshirilishi mumkin)
 - `TOZAPULSE_DB` — SQLite baza fayli yo‘li (standart `data/tozapulse.sqlite`)
 - `SECURE_COOKIES=1` — HTTPS proksi ortida majburiy

@@ -27,13 +27,21 @@ let config = {
   vision: false,
   resnet50: false,
   aiEnabled: false,
-  serviceScope: 'region',
+  emailEnabled: false,
+  googleEnabled: false,
+  googleClientId: null,
+  serviceScope: 'city',
   regions: [],
   domains: FALLBACK_DOMAINS,
 };
 let citizen = null;
 let authMode = 'register';
-let pendingOtpPhone = '';
+let pendingOtpEmail = '';
+let googleInitialized = false;
+let currentOperator = null;
+let opAuthMode = 'login';
+let adminOperators = [];
+let auditEntries = [];
 let activeTab = 'resident';
 
 let location = null;
@@ -226,8 +234,8 @@ async function api(path, method = 'GET', data) {
   const body = await result.json();
   if (!result.ok) {
     if (result.status === 401 && path !== 'session' && !path.startsWith('auth/')) {
-      if (path.startsWith('reports') || path.startsWith('jobs') || path.startsWith('pilots') || path === 'services') {
-        if (activeTab === 'operator') setSession(false);
+      if (path.startsWith('reports') || path.startsWith('jobs') || path.startsWith('pilots') || path === 'services' || (path.startsWith('operators') && path !== 'operators/register')) {
+        if (activeTab === 'operator') setSession(false, null);
         else setCitizen(null);
       }
     }
@@ -252,15 +260,22 @@ onLangChange(() => {
   syncLanguageButtons();
   populateDomainSelects();
   populateResidentCategories($('resident-domain').value);
+  setAuthMode(authMode);
   updateGeofenceBadge();
   syncConsentAndAiText();
   if (citizen) updateCitizenUI();
   if (activeTab === 'cleanspot') void loadCleanSpot();
   if (activeTab === 'opendata') void loadOpenData();
-  if (activeTab === 'operator' && !$('workspace').hidden) renderReports();
+  if (activeTab === 'operator' && !$('workspace').hidden) {
+    renderReports();
+    if (currentOperator?.role === 'super_admin') {
+      renderAdminOperators();
+      renderAuditLog();
+    }
+  }
 });
 
-// Citizen Identity (KYC, No Anonymous)
+// Citizen Identity (Email OTP + Google Sign-In, No Anonymous)
 function setCitizen(nextCitizen) {
   citizen = nextCitizen;
   updateCitizenUI();
@@ -272,20 +287,78 @@ function updateCitizenUI() {
   $('citizen-auth-panel').hidden = authed;
   $('report-form').hidden = !authed;
   if (authed) {
+    const idLabel = citizen.maskedEmail || citizen.maskedPhone || 'Google';
     $('citizen-pill-name').textContent = citizen.fullName;
     $('citizen-pill-points').textContent = `${citizen.points ?? 0} ${t('ecoBall')}`;
-    $('verified-reporter-badge').textContent = `✓ ${citizen.fullName} · ${citizen.maskedPhone}`;
+    $('verified-reporter-badge').textContent = `✓ ${citizen.fullName} · ${idLabel}`;
   }
 }
 
 function setAuthMode(mode) {
   authMode = mode;
-  $('auth-mode-register').classList.toggle('is-active', mode === 'register');
-  $('auth-mode-login').classList.toggle('is-active', mode === 'login');
-  $('auth-name-wrap').hidden = mode === 'login';
-  $('auth-name').required = mode !== 'login';
-  $('auth-submit-btn').textContent = t(mode === 'register' ? 'registerSubmit' : 'loginSubmit');
+  const isReg = mode === 'register';
+  $('auth-mode-register').classList.toggle('is-active', isReg);
+  $('auth-mode-login').classList.toggle('is-active', !isReg);
+  $('auth-name-wrap').hidden = !isReg;
+  $('auth-name').required = isReg;
+  $('auth-phone-wrap').hidden = !isReg;
+  $('auth-email-label').textContent = t(isReg ? 'emailLabel' : 'identifierLabel');
+  $('auth-email').type = isReg ? 'email' : 'text';
+  $('auth-email').placeholder = t(isReg ? 'emailPlaceholder' : 'identifierPlaceholder');
+  $('auth-submit-btn').textContent = t(isReg ? 'registerSubmit' : 'loginSubmit');
   feedback('auth-feedback');
+}
+
+function initGoogleSignIn() {
+  const wrap = $('google-signin-wrap');
+  if (!config.googleEnabled || !config.googleClientId) {
+    wrap.hidden = true;
+    return;
+  }
+  if (googleInitialized) {
+    wrap.hidden = false;
+    return;
+  }
+  const renderBtn = () => {
+    if (!window.google?.accounts?.id) return;
+    googleInitialized = true;
+    window.google.accounts.id.initialize({
+      client_id: config.googleClientId,
+      callback: async response => {
+        if (!response?.credential) return;
+        feedback('auth-feedback');
+        try {
+          const res = await api('auth/google', 'POST', { credential: response.credential });
+          setCitizen(res.citizen);
+          $('citizen-auth-form').reset();
+        } catch (err) {
+          feedback('auth-feedback', err.message, true);
+        }
+      },
+    });
+    window.google.accounts.id.renderButton($('google-signin-btn'), {
+      theme: 'outline',
+      size: 'large',
+      width: 280,
+      text: 'signin_with',
+      shape: 'rectangular',
+      locale: getLang(),
+    });
+    wrap.hidden = false;
+  };
+  if (window.google?.accounts?.id) {
+    renderBtn();
+    return;
+  }
+  if (!document.querySelector('script[data-gis-client]')) {
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.dataset.gisClient = '1';
+    script.onload = renderBtn;
+    document.head.append(script);
+  }
 }
 
 let otpTimer = 0;
@@ -327,18 +400,17 @@ $('otp-back').onclick = () => {
 };
 
 $('otp-resend').onclick = async () => {
-  if (!pendingOtpPhone) return;
+  if (!pendingOtpEmail) return;
   const btn = $('otp-resend');
   btn.disabled = true;
   feedback('auth-feedback');
   try {
-    const res = await api('auth/resend-otp', 'POST', { phone: pendingOtpPhone });
+    const res = await api('auth/resend-otp', 'POST', { email: pendingOtpEmail });
     if (res.devOtpCode) {
       $('pilot-otp-banner').textContent = t('otpDevBanner', { code: res.devOtpCode });
       $('otp-code').value = res.devOtpCode;
     } else {
-      const key = res.channel === 'telegram' ? 'otpResentTelegram' : 'otpResentMsg';
-      $('pilot-otp-banner').textContent = t(key, { phone: res.maskedPhone || res.phone });
+      $('pilot-otp-banner').textContent = t('otpResentMsg', { email: res.maskedEmail || res.email });
     }
     $('pilot-otp-banner').hidden = false;
     startOtpCooldown(res.cooldownSeconds || 60);
@@ -357,26 +429,25 @@ $('citizen-auth-form').addEventListener('submit', async e => {
     if (authMode === 'register') {
       const res = await api('auth/register', 'POST', {
         fullName: $('auth-name').value,
+        email: $('auth-email').value,
         phone: $('auth-phone').value,
         password: $('auth-password').value,
       });
-      pendingOtpPhone = res.phone;
+      pendingOtpEmail = res.email;
       $('citizen-auth-form').hidden = true;
       $('citizen-otp-form').hidden = false;
-      // Delivery is by SMS. Only a local dev server (no SMS gateway) ever returns the code itself.
       if (res.devOtpCode) {
         $('pilot-otp-banner').textContent = t('otpDevBanner', { code: res.devOtpCode });
         $('otp-code').value = res.devOtpCode;
       } else {
-        const key = res.channel === 'telegram' ? 'otpSentTelegram' : 'otpSentTo';
-        $('pilot-otp-banner').textContent = t(key, { phone: res.maskedPhone || res.phone });
+        $('pilot-otp-banner').textContent = t('otpSentTo', { email: res.maskedEmail || res.email });
       }
       $('pilot-otp-banner').hidden = false;
       startOtpCooldown(60);
       $('otp-code').focus();
     } else {
       const res = await api('auth/login', 'POST', {
-        phone: $('auth-phone').value,
+        identifier: $('auth-email').value,
         password: $('auth-password').value,
       });
       setCitizen(res.citizen);
@@ -396,7 +467,7 @@ $('citizen-otp-form').addEventListener('submit', async e => {
   feedback('auth-feedback');
   try {
     const res = await api('auth/verify', 'POST', {
-      phone: pendingOtpPhone,
+      email: pendingOtpEmail,
       code: $('otp-code').value,
     });
     setCitizen(res.citizen);
@@ -1104,18 +1175,219 @@ function focusReportOnMap(reportId, scrollMap = true) {
   if (scrollMap) $('operator-map').scrollIntoView({ block: 'center' });
 }
 
-function setSession(authenticated) {
+function setSession(authenticated, operator = null) {
+  currentOperator = authenticated ? operator : null;
+  const isSuper = Boolean(authenticated && operator?.role === 'super_admin');
   $('workspace').hidden = !authenticated;
-  $('login-form').hidden = authenticated;
+  $('operator-auth-panel').hidden = authenticated;
+  $('nav-admin-operators').hidden = !isSuper;
+  $('admin-operators').hidden = !isSuper;
+  const pill = $('operator-identity-pill');
+  if (authenticated && operator) {
+    pill.textContent = operator.role === 'super_admin'
+      ? `${operator.fullName} · Super Admin`
+      : `${operator.fullName} · ${operator.organization}`;
+    pill.hidden = false;
+  } else {
+    pill.hidden = true;
+    pill.textContent = '';
+  }
   if (!authenticated) {
     reports = [];
+    adminOperators = [];
+    auditEntries = [];
     selectedReportId = null;
     operatorMap.show([]);
     logistics.clear();
     $('reports').replaceChildren();
     $('stats').replaceChildren();
     $('queue-count').textContent = '';
+    $('operators-list').replaceChildren();
+    $('audit-log-list').replaceChildren();
+    $('operator-admin-stats').replaceChildren();
   }
+}
+
+function setOpAuthMode(mode) {
+  opAuthMode = mode;
+  const isLogin = mode === 'login';
+  $('op-mode-login').classList.toggle('is-active', isLogin);
+  $('op-mode-register').classList.toggle('is-active', !isLogin);
+  $('login-form').hidden = !isLogin;
+  $('operator-register-form').hidden = isLogin;
+  feedback('operator-feedback');
+}
+
+function renderAuditLog() {
+  const list = $('audit-log-list');
+  if (!auditEntries.length) {
+    list.replaceChildren(element('p', t('auditEmpty'), 'muted'));
+    return;
+  }
+  list.replaceChildren(...auditEntries.map(entry => {
+    const row = element('div', '', 'audit-row');
+    const left = element('div');
+    left.append(
+      element('strong', entry.operatorName + ' '),
+      element('span', `${entry.action} · ${entry.targetType}:${entry.targetId.slice(0, 8)}`),
+      entry.details ? element('span', ' · ' + entry.details, 'muted') : ''
+    );
+    row.append(left, element('time', formatDate(entry.created)));
+    return row;
+  }));
+}
+
+function renderAdminOperators(summary = null) {
+  const statsBox = $('operator-admin-stats');
+  const effectiveSummary = summary || {
+    total: adminOperators.length,
+    pending: adminOperators.filter(o => o.status === 'pending').length,
+    active: adminOperators.filter(o => o.status === 'active').length,
+    suspended: adminOperators.filter(o => o.status === 'suspended').length,
+    rejected: adminOperators.filter(o => o.status === 'rejected').length,
+  };
+  statsBox.replaceChildren(
+    ...[
+      [t('opStatTotal'), effectiveSummary.total],
+      [t('opStatPending'), effectiveSummary.pending],
+      [t('opStatActive'), effectiveSummary.active],
+      [t('opStatSuspended'), effectiveSummary.suspended],
+      [t('opStatRejected'), effectiveSummary.rejected],
+    ].map(([label, count]) => {
+      const tile = element('div', '', 'stat');
+      tile.append(element('strong', String(count)), element('span', label));
+      return tile;
+    })
+  );
+
+  const filterSelect = $('audit-operator-filter');
+  const prevFilter = filterSelect.value || '';
+  filterSelect.replaceChildren(
+    new Option(t('auditAllOperators'), ''),
+    new Option('Bosh Administrator (Super Admin)', 'super_admin'),
+    ...adminOperators.map(op => new Option(`${op.fullName} (${op.email})`, op.id))
+  );
+  if ([...filterSelect.options].some(o => o.value === prevFilter)) filterSelect.value = prevFilter;
+
+  const list = $('operators-list');
+  if (!adminOperators.length) {
+    list.replaceChildren(element('p', t('opEmptyList'), 'muted'));
+    return;
+  }
+
+  list.replaceChildren(...adminOperators.map(op => {
+    const card = element('article', '', 'operator-card');
+    card.dataset.operatorId = op.id;
+
+    const head = element('div', '', 'operator-card-head');
+    const titleWrap = element('div');
+    titleWrap.append(
+      element('strong', op.fullName),
+      op.position ? element('span', ' · ' + op.position, 'muted') : ''
+    );
+    const pill = element('span', t('opStatus_' + op.status), 'status-pill op-status-' + op.status);
+    head.append(titleWrap, pill);
+
+    const meta = element('div', '', 'operator-card-meta');
+    meta.append(
+      element('span', op.email),
+      element('span', op.organization),
+      op.phone ? element('span', op.phone) : '',
+      op.lastLoginAt ? element('span', 'Oxirgi kirish: ' + formatDate(op.lastLoginAt)) : ''
+    );
+
+    const kpi = element('div', '', 'operator-kpi-strip');
+    const s = op.stats || {};
+    kpi.append(
+      element('span', `Tasdiqlagan: ${s.reviewed ?? 0}`),
+      element('span', `Biriktirgan: ${s.assigned ?? 0}`),
+      element('span', `Yopgan: ${s.resolved ?? 0}`),
+      element('span', `Sessiyalar: ${s.activeSessions ?? 0}`)
+    );
+
+    card.append(head, meta, kpi);
+    if (op.rejectionReason) {
+      card.append(element('p', 'Sabab: ' + op.rejectionReason, 'feedback error'));
+    }
+
+    const controls = element('div', '', 'operator-card-controls');
+    const reasonInput = element('input');
+    reasonInput.type = 'text';
+    reasonInput.placeholder = t('opReasonPlaceholder');
+    const pwInput = element('input');
+    pwInput.type = 'password';
+    pwInput.placeholder = t('opNewPwPlaceholder');
+    const rowMsg = element('span', '', 'feedback');
+
+    const runOpAction = async (path, body = {}) => {
+      const btns = [...controls.querySelectorAll('button')];
+      btns.forEach(b => { b.disabled = true; });
+      rowMsg.textContent = '…';
+      rowMsg.classList.remove('error');
+      try {
+        await api(`operators/${op.id}/${path}`, 'POST', body);
+        await loadAdminOperators();
+      } catch (err) {
+        rowMsg.textContent = err.message;
+        rowMsg.classList.add('error');
+        btns.forEach(b => { b.disabled = false; });
+      }
+    };
+
+    if (op.status === 'pending') {
+      const approveBtn = element('button', t('opApproveBtn'), 'primary small-btn');
+      approveBtn.type = 'button';
+      approveBtn.onclick = () => runOpAction('approve');
+      const rejectBtn = element('button', t('opRejectBtn'), 'secondary small-btn');
+      rejectBtn.type = 'button';
+      rejectBtn.onclick = () => runOpAction('reject', { reason: reasonInput.value });
+      controls.append(reasonInput, approveBtn, rejectBtn);
+    } else if (op.status === 'active') {
+      const suspendBtn = element('button', t('opSuspendBtn'), 'secondary small-btn');
+      suspendBtn.type = 'button';
+      suspendBtn.onclick = () => runOpAction('suspend', { reason: reasonInput.value });
+      const revokeBtn = element('button', t('opRevokeBtn'), 'secondary small-btn');
+      revokeBtn.type = 'button';
+      revokeBtn.onclick = () => runOpAction('revoke-sessions');
+      const resetBtn = element('button', t('opResetPwBtn'), 'secondary small-btn');
+      resetBtn.type = 'button';
+      resetBtn.onclick = () => runOpAction('reset-password', { newPassword: pwInput.value });
+      controls.append(reasonInput, pwInput, suspendBtn, revokeBtn, resetBtn);
+    } else {
+      const activateBtn = element('button', t('opActivateBtn'), 'primary small-btn');
+      activateBtn.type = 'button';
+      activateBtn.onclick = () => runOpAction('approve');
+      const resetBtn = element('button', t('opResetPwBtn'), 'secondary small-btn');
+      resetBtn.type = 'button';
+      resetBtn.onclick = () => runOpAction('reset-password', { newPassword: pwInput.value });
+      controls.append(pwInput, activateBtn, resetBtn);
+    }
+    card.append(controls, rowMsg);
+    return card;
+  }));
+}
+
+async function loadAuditLog() {
+  if (currentOperator?.role !== 'super_admin') return;
+  const opFilter = $('audit-operator-filter')?.value || '';
+  const query = new URLSearchParams({ limit: '40', ...(opFilter ? { operatorId: opFilter } : {}) });
+  const res = await api('operators/audit?' + query.toString());
+  auditEntries = res.entries || [];
+  renderAuditLog();
+}
+
+async function loadAdminOperators() {
+  if (currentOperator?.role !== 'super_admin') return;
+  const opFilter = $('audit-operator-filter')?.value || '';
+  const query = new URLSearchParams({ limit: '40', ...(opFilter ? { operatorId: opFilter } : {}) });
+  const [opsRes, auditRes] = await Promise.all([
+    api('operators'),
+    api('operators/audit?' + query.toString()),
+  ]);
+  adminOperators = opsRes.operators || [];
+  auditEntries = auditRes.entries || [];
+  renderAdminOperators(opsRes.summary);
+  renderAuditLog();
 }
 
 function selectField(label, names, value) {
@@ -1433,9 +1705,10 @@ async function switchTab(tab) {
     feedback('operator-feedback');
     try {
       const session = await api('session');
-      setSession(session.authenticated);
+      setSession(session.authenticated, session.operator || null);
       if (session.authenticated) {
         await loadReports();
+        if (session.operator?.role === 'super_admin') await loadAdminOperators();
         autoStartGuide('operator');
       }
     } catch (error) {
@@ -1456,16 +1729,49 @@ document.querySelector('.brand').addEventListener('click', event => {
   else void switchTab('resident');
 });
 
+$('op-mode-login').addEventListener('click', () => setOpAuthMode('login'));
+$('op-mode-register').addEventListener('click', () => setOpAuthMode('register'));
+$('audit-operator-filter').addEventListener('change', () => { void loadAuditLog(); });
+$('refresh-operators').addEventListener('click', () => { void loadAdminOperators(); });
+
+$('operator-register-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('operator-register-form').querySelector('button[type="submit"]');
+  button.disabled = true;
+  feedback('operator-feedback');
+  try {
+    const res = await api('operators/register', 'POST', {
+      fullName: $('op-reg-name').value,
+      email: $('op-reg-email').value,
+      organization: $('op-reg-org').value,
+      position: $('op-reg-position').value,
+      phone: $('op-reg-phone').value,
+      password: $('op-reg-password').value,
+    });
+    $('operator-register-form').reset();
+    setOpAuthMode('login');
+    feedback('operator-feedback', t('opRegisterSuccess', { email: res.operator.email }));
+  } catch (error) {
+    feedback('operator-feedback', error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $('login-form').addEventListener('submit', async event => {
   event.preventDefault();
   const button = $('login-form').querySelector('button');
   button.disabled = true;
   feedback('operator-feedback');
   try {
-    await api('session', 'POST', { password: $('password').value });
+    const res = await api('session', 'POST', {
+      email: $('op-email').value,
+      password: $('password').value,
+    });
     $('login-form').reset();
-    setSession(true);
+    setSession(true, res.operator || null);
     await loadReports();
+    if (res.operator?.role === 'super_admin') await loadAdminOperators();
     autoStartGuide('operator');
   } catch (error) {
     feedback('operator-feedback', error.message, true);
@@ -1477,7 +1783,10 @@ $('login-form').addEventListener('submit', async event => {
 $('refresh').addEventListener('click', async () => {
   feedback('operator-feedback');
   $('refresh').disabled = true;
-  try { await loadReports(); }
+  try {
+    await loadReports();
+    if (currentOperator?.role === 'super_admin') await loadAdminOperators();
+  }
   catch (error) { feedback('operator-feedback', error.message, true); }
   finally { $('refresh').disabled = false; }
 });
@@ -1486,7 +1795,7 @@ $('logout').addEventListener('click', async () => {
   try {
     await api('session', 'DELETE');
     operatorView++;
-    setSession(false);
+    setSession(false, null);
     feedback('operator-feedback');
   } catch (error) {
     feedback('operator-feedback', error.message, true);
@@ -1500,9 +1809,9 @@ $('check-services').onclick = async () => {
   check.disabled = true;
   $('service-status').textContent = '…';
   try {
-    const { gemini, resnet50, sms, routing } = await api('services');
-    const labels = { ok: 'ok', unconfigured: 'off', unavailable: 'down', rejected: '403', low_balance: 'balans 0' };
-    $('service-status').textContent = `ResNet-50: ${labels[resnet50] || resnet50} · Gemini: ${labels[gemini] || gemini} · OTP: ${labels[sms] || sms} · OSRM: ${labels[routing] || routing}`;
+    const { gemini, resnet50, email, google, routing } = await api('services');
+    const labels = { ok: 'ok', unconfigured: 'off', unavailable: 'down', rejected: '403' };
+    $('service-status').textContent = `ResNet-50: ${labels[resnet50] || resnet50} · Gemini: ${labels[gemini] || gemini} · Email: ${labels[email] || email} · Google: ${labels[google] || google} · OSRM: ${labels[routing] || routing}`;
   } catch (err) {
     $('service-status').textContent = err.message;
   } finally {
@@ -1661,6 +1970,7 @@ try {
   config = await api('config');
   applyMapGeofences(residentMap);
   applyMapGeofences(operatorMap);
+  initGoogleSignIn();
 } catch {}
 
 populateDomainSelects();

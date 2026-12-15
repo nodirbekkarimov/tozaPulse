@@ -65,7 +65,12 @@
               <button type="button" id="auth-mode-login" class="secondary small-btn" data-i18n="authModeLogin">Kirish</button>
             </div>
           </div>
-          <p class="muted auth-privacy-note" data-i18n="authPrivacyNote">Noqonuniy va ortiqcha savollar yo‘q (pasport, JSHSHIR so‘ralmaydi). Faqat ism-familiya va +998 telefon raqami tasdiqlanadi.</p>
+          <p class="muted auth-privacy-note" data-i18n="authPrivacyNote">Noqonuniy va ortiqcha savollar yo‘q (pasport, JSHSHIR so‘ralmaydi). Email orqali tasdiqlash kodi yoki Google hisobi bilan tez kiring.</p>
+
+          <div id="google-signin-wrap" class="google-signin-wrap" hidden>
+            <div id="google-signin-btn"></div>
+            <div class="auth-divider"><span data-i18n="orWithEmail">yoki email orqali</span></div>
+          </div>
 
           <form id="citizen-auth-form" class="report-form">
             <div class="field-stack" id="auth-name-wrap">
@@ -74,19 +79,23 @@
             </div>
             <div class="report-identity">
               <div class="field-stack">
-                <label for="auth-phone" data-i18n="phoneLabel">Telefon raqami (+998)</label>
-                <input id="auth-phone" type="tel" required data-i18n-placeholder="phonePlaceholder" placeholder="+998 90 123 45 67">
+                <label for="auth-email" id="auth-email-label" data-i18n="emailLabel">Email manzili</label>
+                <input id="auth-email" type="email" required data-i18n-placeholder="emailPlaceholder" placeholder="azizbek@example.com">
               </div>
               <div class="field-stack">
                 <label for="auth-password" data-i18n="passwordLabel">Parol (kamida 6 belgi)</label>
                 <input id="auth-password" type="password" minlength="6" maxlength="128" required>
               </div>
             </div>
-            <button type="submit" id="auth-submit-btn" class="primary" data-i18n="registerSubmit">SMS kod olish</button>
+            <div class="field-stack" id="auth-phone-wrap">
+              <label for="auth-phone" data-i18n="phoneOptionalLabel">Telefon raqami (+998, ixtiyoriy — SMS talab qilinmaydi)</label>
+              <input id="auth-phone" type="tel" data-i18n-placeholder="phonePlaceholder" placeholder="+998 90 123 45 67">
+            </div>
+            <button type="submit" id="auth-submit-btn" class="primary" data-i18n="registerSubmit">Emailga kod olish</button>
           </form>
 
           <form id="citizen-otp-form" class="report-form" hidden>
-            <h3 data-i18n="otpTitle">Telefonni tasdiqlash</h3>
+            <h3 data-i18n="otpTitle">Emailni tasdiqlash</h3>
             <p id="pilot-otp-banner" class="pilot-summary" hidden></p>
             <label for="otp-code" data-i18n="otpLabel">6 xonali tasdiqlash kodi</label>
             <div class="tracking-input-row">
@@ -237,7 +246,7 @@
     </div>
 
     <div id="cleanspot-auth-notice" class="panel cleanspot-notice" hidden>
-      <p data-i18n="cleanspotNeedAuth">CleanSpot profilingiz va EcoBall balansingizni ko‘rish uchun Aholi bo‘limidan telefon raqamingiz bilan kiring.</p>
+      <p data-i18n="cleanspotNeedAuth">CleanSpot profilingiz va EcoBall balansingizni ko‘rish uchun Aholi bo‘limidan email yoki Google hisobingiz bilan kiring.</p>
       <button type="button" id="cleanspot-go-auth" class="primary" data-i18n="tabResident">Aholi</button>
     </div>
 
@@ -285,12 +294,62 @@
       </div>
     </div>
 
-    <form id="login-form" class="panel report-form login">
-      <h2 data-i18n="operatorLoginTitle">Operator hisobi</h2>
-      <label for="password" data-i18n="operatorPasswordLabel">Operator paroli</label>
-      <input id="password" type="password" required autocomplete="current-password">
-      <button class="primary" type="submit" data-i18n="operatorLoginBtn">Kirish</button>
-    </form>
+    <section id="operator-auth-panel" class="panel login operator-auth-panel">
+      <div class="panel-head">
+        <h2 data-i18n="operatorLoginTitle">Operator hisobi</h2>
+        <div class="auth-mode-switch">
+          <button type="button" id="op-mode-login" class="secondary small-btn is-active" data-i18n="authModeLogin">Kirish</button>
+          <button type="button" id="op-mode-register" class="secondary small-btn" data-i18n="opModeRegister">Operator bo‘lish</button>
+        </div>
+      </div>
+
+      <form id="login-form" class="report-form">
+        <div class="field-stack">
+          <label for="op-email" data-i18n="opEmailLabel">Operator emaili (Bosh admin uchun bo‘sh qoldiring)</label>
+          <input id="op-email" type="text" autocomplete="username" data-i18n-placeholder="opEmailPlaceholder" placeholder="operator@tashkilot.uz (yoki bo‘sh)">
+        </div>
+        <div class="field-stack">
+          <label for="password" data-i18n="operatorPasswordLabel">Parol</label>
+          <input id="password" type="password" required autocomplete="current-password">
+        </div>
+        <button class="primary" type="submit" data-i18n="operatorLoginBtn">Kirish</button>
+      </form>
+
+      <form id="operator-register-form" class="report-form" hidden>
+        <p class="muted" data-i18n="opRegisterNote">Arizangiz Bosh Administrator tomonidan ko‘rib chiqilib tasdiqlangach kirishingiz mumkin (SMS talab qilinmaydi).</p>
+        <div class="report-identity">
+          <div class="field-stack">
+            <label for="op-reg-name" data-i18n="fullNameLabel">Ism va familiya</label>
+            <input id="op-reg-name" minlength="2" maxlength="80" data-i18n-placeholder="fullNamePlaceholder" placeholder="Masalan, Azizbek Karimov" required>
+          </div>
+          <div class="field-stack">
+            <label for="op-reg-email" data-i18n="emailLabel">Email manzili</label>
+            <input id="op-reg-email" type="email" data-i18n-placeholder="emailPlaceholder" placeholder="azizbek@example.com" required>
+          </div>
+        </div>
+        <div class="report-identity">
+          <div class="field-stack">
+            <label for="op-reg-org" data-i18n="opOrgLabel">Tashkilot / bo‘lim</label>
+            <input id="op-reg-org" minlength="2" maxlength="120" data-i18n-placeholder="opOrgPlaceholder" placeholder="Guliston obodonlashtirish" required>
+          </div>
+          <div class="field-stack">
+            <label for="op-reg-position" data-i18n="opPositionLabel">Lavozim (ixtiyoriy)</label>
+            <input id="op-reg-position" maxlength="80" data-i18n-placeholder="opPositionPlaceholder" placeholder="Dispetcher / Inspektor">
+          </div>
+        </div>
+        <div class="report-identity">
+          <div class="field-stack">
+            <label for="op-reg-phone" data-i18n="phoneOptionalLabel">Telefon raqami (+998, ixtiyoriy — SMS talab qilinmaydi)</label>
+            <input id="op-reg-phone" type="tel" data-i18n-placeholder="phonePlaceholder" placeholder="+998 90 123 45 67">
+          </div>
+          <div class="field-stack">
+            <label for="op-reg-password" data-i18n="opPasswordRegLabel">Parol (kamida 8 belgi)</label>
+            <input id="op-reg-password" type="password" minlength="8" maxlength="128" required>
+          </div>
+        </div>
+        <button class="primary" type="submit" data-i18n="opRegisterBtn">Tasdiqlash uchun ariza yuborish</button>
+      </form>
+    </section>
     <p id="operator-feedback" class="feedback" role="status"></p>
 
     <div id="workspace" hidden>
@@ -298,7 +357,9 @@
         <a href="#queue-title" data-i18n="navQueue">Murojaatlar</a>
         <a href="#coverage" data-i18n="navMap">Xarita</a>
         <a href="#routing" data-i18n="navRouting">Marshrut va samaradorlik</a>
+        <a href="#admin-operators" id="nav-admin-operators" hidden data-i18n="navOperators">Operatorlar nazorati</a>
         <div class="workspace-actions">
+          <span id="operator-identity-pill" class="ecoball-chip" hidden></span>
           <button id="export-csv" class="secondary" type="button" data-i18n="exportCsv">CSV yuklab olish</button>
           <button id="refresh" class="secondary" type="button" data-i18n="refreshBtn">Yangilash</button>
           <button id="logout" class="secondary" type="button" data-i18n="signOut">Chiqish</button>
@@ -379,6 +440,25 @@
           </details>
         </aside>
       </div>
+
+      <section id="admin-operators" class="panel admin-operators-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <h2 data-i18n="adminOperatorsTitle">Operatorlarni tasdiqlash va nazorat</h2>
+            <p class="muted" data-i18n="adminOperatorsLead">Yangi operator arizalarini tasdiqlang, faollik va KPI ko‘rsatkichlarini kuzating hamda audit jurnalini tekshiring.</p>
+          </div>
+          <button type="button" id="refresh-operators" class="secondary small-btn" data-i18n="refreshBtn">Yangilash</button>
+        </div>
+        <div id="operator-admin-stats" class="stats stats-5"></div>
+        <div id="operators-list" class="operators-list"></div>
+        <div id="operator-audit-section" class="audit-section">
+          <div class="panel-head">
+            <h3 data-i18n="auditTitle">Harakatlar jurnali (Audit Log)</h3>
+            <select id="audit-operator-filter" aria-label="Operator bo‘yicha filtr"></select>
+          </div>
+          <div id="audit-log-list" class="audit-list"></div>
+        </div>
+      </section>
     </div>
   </section>
 </main>

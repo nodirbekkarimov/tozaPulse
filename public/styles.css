@@ -1599,3 +1599,170 @@ button.stat.is-active {
     overflow-y: auto;
   }
 }
+
+/* Google Sign-In & Auth Divider */
+.google-signin-wrap {
+  display: grid;
+  gap: 12px;
+  justify-items: stretch;
+  margin-bottom: 4px;
+}
+
+#google-signin-btn {
+  display: flex;
+  justify-content: flex-start;
+  min-height: 40px;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+/* Operator Auth & Stage 4 Admin Oversight */
+.operator-auth-panel {
+  max-width: 680px;
+}
+
+.admin-operators-panel {
+  margin-top: 22px;
+  display: grid;
+  gap: 18px;
+}
+
+.operators-list {
+  display: grid;
+  gap: 12px;
+}
+
+.operator-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: #fbfdfb;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.operator-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.operator-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 0.88rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.operator-kpi-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+
+.operator-kpi-strip span {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #edf5ef;
+  color: var(--green);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.operator-card-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.operator-card-controls input {
+  flex: 1 1 180px;
+  min-width: 140px;
+  padding: 6px 10px;
+  font-size: 0.86rem;
+}
+
+.op-status-pending {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.op-status-active {
+  background: var(--resolved-bg);
+  border-color: var(--resolved-border);
+  color: var(--resolved-ink);
+}
+
+.op-status-suspended,
+.op-status-rejected {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+}
+
+.audit-section {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.audit-list {
+  display: grid;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.audit-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f6faf7;
+  border: 1px solid var(--line);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+
+.audit-row time {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .operator-card-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .operator-card-controls input {
+    flex: none;
+    width: 100%;
+  }
+}

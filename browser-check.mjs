@@ -148,16 +148,16 @@ try {
   await until('document.querySelector("#guide-card").hidden === true');
   console.log('Onboarding guide (auto-start, step-through, re-open from help button): OK');
 
-  // 2. Citizen KYC registration & OTP verification
+  // 2. Citizen KYC registration & Email OTP verification (no SMS)
   await fill('#auth-name', 'Sardor Karimov');
-  await fill('#auth-phone', '+998901234567');
+  await fill('#auth-email', 'sardor@example.uz');
   await fill('#auth-password', 'citizen123');
   await click('#auth-submit-btn');
   await until(visible('#citizen-otp-form'));
   await click('#citizen-otp-form button[type="submit"]');
   await until(visible('#report-form'));
   await until(visible('#resident-map canvas'));
-  console.log('Citizen KYC registration & OTP verification: OK');
+  console.log('Citizen KYC registration & Email OTP verification: OK');
 
   // 3. Geofence & Map & Multi-domain & AI Precheck
   await selectVal('#resident-domain', 'road_damage');
@@ -205,18 +205,33 @@ try {
   await assertFitsViewport('cleanspot');
   console.log('Responsive layout (360px, 390px, 768px, 1280px across tabs) & OpenData/CleanSpot: OK');
 
-  // 6. Operator review, AI analysis, Crew Proof-of-Work upload + GPS, Operator verification -> CleanSpot points!
+  // 6. Operator registration, Super Admin approval, AI review, Crew Proof-of-Work upload + GPS, Operator verification -> CleanSpot points!
   await click('#operator-tab');
   await until(visible('#login-form'));
+  await click('#op-mode-register');
+  await until(visible('#operator-register-form'));
+  await fill('#op-reg-name', 'Dilmurod Oper');
+  await fill('#op-reg-email', 'dilmurod.op@guliston.uz');
+  await fill('#op-reg-org', 'Guliston obodonlashtirish');
+  await fill('#op-reg-password', 'operator123');
+  await click('#operator-register-form button[type="submit"]');
+  await until(visible('#login-form'));
+  await until('document.querySelector("#operator-feedback").textContent.includes("dilmurod.op@guliston.uz")');
+  console.log('Operator self-registration (no SMS, pending approval): OK');
+
   await fill('#password', password);
-  await click('#login-form button');
+  await click('#login-form button[type="submit"]');
   await until(visible('.report'));
+  await until(visible('#admin-operators'));
+  await until(visible('.operator-card'));
+  await evaluate('[...document.querySelectorAll(".operator-card button")].find(x => x.textContent === "Tasdiqlash").click()');
+  await until('document.querySelector(".operator-card .op-status-active") !== null');
   await until(visible('#guide-card'));
   assert.equal(await evaluate(q('#guide-title') + '.textContent.length > 0'), true);
   await click('#guide-close');
   assert.equal(await evaluate(visible('#operator-help')), true);
   await assertFitsViewport('operator');
-  console.log('Operator onboarding guide, help card, and responsive checks: OK');
+  console.log('Super Admin approval, operator onboarding guide, help card, and responsive checks: OK');
 
   await click('.report form button[type="submit"]');
   await until(visible('.report-actions input'));

@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createSign, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createApp } from './server.mjs';
+import { initAuth } from './lib/auth.mjs';
+import { createResendSender, createBrevoSender, createEmailWebhookSender, createEmailSender } from './lib/email.mjs';
+import { createGoogleTokenVerifier } from './lib/google-auth.mjs';
 import {
   createEskizSender,
   createPlayMobileSender,
@@ -42,12 +46,12 @@ async function start(database, options) {
   };
 }
 
-async function registerCitizen(app, { fullName = 'Azizbek Karimov', phone = '+998901234567', password: pw = 'secret12' } = {}) {
-  const reg = await app.request('/api/auth/register', 'POST', { fullName, phone, password: pw });
+async function registerCitizen(app, { fullName = 'Azizbek Karimov', email = 'azizbek@example.com', phone = '', password: pw = 'secret12' } = {}) {
+  const reg = await app.request('/api/auth/register', 'POST', { fullName, email, phone, password: pw });
   assert.equal(reg.status, 201);
   const regBody = await reg.json();
   assert(regBody.devOtpCode);
-  const verify = await app.request('/api/auth/verify', 'POST', { phone, code: regBody.devOtpCode });
+  const verify = await app.request('/api/auth/verify', 'POST', { email, code: regBody.devOtpCode });
   assert.equal(verify.status, 200);
   const cookie = verify.headers.get('set-cookie').split(';')[0];
   const data = await verify.json();
@@ -87,19 +91,25 @@ test('citizen KYC identification blocks anonymous reports and avoids excessive P
   const anon = await app.request('/api/reports', 'POST', example);
   assert.equal(anon.status, 401);
 
-  // Register minimal citizen + verify OTP
-  const { cookie, citizen } = await registerCitizen(app, { fullName: 'Nodira Alimova', phone: '+998 91 555 22 11' });
+  // Register minimal citizen via Email OTP (optional phone, no SMS)
+  const { cookie, citizen } = await registerCitizen(app, {
+    fullName: 'Nodira Alimova',
+    email: 'nodira@example.uz',
+    phone: '+998 91 555 22 11',
+  });
   assert.equal(citizen.fullName, 'Nodira Alimova');
+  assert.equal(citizen.maskedEmail, 'no***@example.uz');
   assert.equal(citizen.maskedPhone, '+998 91 ••• •• 11');
 
   const me = await (await app.request('/api/auth/me', 'GET', undefined, cookie)).json();
   assert.equal(me.authenticated, true);
+  assert.equal('email' in me.citizen, false);
   assert.equal('phone' in me.citizen, false);
 
-  // Logout clears session, login restores it
+  // Logout clears session, login restores it via email
   await app.request('/api/auth/session', 'DELETE', undefined, cookie);
   assert.equal((await (await app.request('/api/auth/me', 'GET', undefined, cookie)).json()).authenticated, false);
-  const login = await app.request('/api/auth/login', 'POST', { phone: '915552211', password: 'secret12' });
+  const login = await app.request('/api/auth/login', 'POST', { identifier: 'nodira@example.uz', password: 'secret12' });
   assert.equal(login.status, 200);
 });
 
@@ -204,8 +214,8 @@ test('multi-domain Open311 reports, Open Data API privacy, and CleanSpot corrobo
   const app = await start(':memory:');
   t.after(() => app.close());
 
-  const { cookie: c1 } = await registerCitizen(app, { fullName: 'Ali Valiyev', phone: '+998901112233' });
-  const { cookie: c2 } = await registerCitizen(app, { fullName: 'Malika Toshmatova', phone: '+998904445566' });
+  const { cookie: c1 } = await registerCitizen(app, { fullName: 'Ali Valiyev', email: 'ali@example.uz' });
+  const { cookie: c2 } = await registerCitizen(app, { fullName: 'Malika Toshmatova', email: 'malika@example.uz' });
 
   // Submit road damage report + street lighting report
   const roadRes = await app.request('/api/reports', 'POST', {
@@ -392,52 +402,52 @@ test('trilingual API error localization (uz / ru / en) and Fly proxy rate limits
   assert.equal((await submitAs('192.0.2.11')).status, 200);
 });
 
-test('SMS delivery: code goes only to the phone, never into the API response; cooldown and outage are handled', async t => {
+test('Email OTP delivery: code goes only to email, never into the API response; cooldown and outage are handled', async t => {
   const sent = [];
   let failNext = false;
   const app = await start(':memory:', {
     devOtp: false,
-    async smsSender(phone, code) {
-      if (failNext) throw new Error('gateway down');
-      sent.push({ phone, code });
+    async emailSender(email, code, opts) {
+      if (failNext) throw new Error('mail server down');
+      sent.push({ email, code, opts });
     },
   });
   t.after(() => app.close());
 
-  const phone = '+998933334455';
-  const reg = await app.request('/api/auth/register', 'POST', { fullName: 'Dilnoza Rahimova', phone, password: 'secret12' });
+  const email = 'dilnoza@example.uz';
+  const reg = await app.request('/api/auth/register', 'POST', { fullName: 'Dilnoza Rahimova', email, password: 'secret12' });
   assert.equal(reg.status, 201);
   const body = await reg.json();
   assert.equal('devOtpCode' in body, false);
-  assert.equal('pilotOtpCode' in body, false);
+  assert.equal(body.channel, 'email');
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].phone, phone);
+  assert.equal(sent[0].email, email);
   assert.match(sent[0].code, /^\d{6}$/u);
 
-  // Immediate re-request is throttled to protect the SMS budget
-  const again = await app.request('/api/auth/register', 'POST', { fullName: 'Dilnoza Rahimova', phone, password: 'secret12' });
+  // Immediate re-request is throttled
+  const again = await app.request('/api/auth/register', 'POST', { fullName: 'Dilnoza Rahimova', email, password: 'secret12' });
   assert.equal(again.status, 429);
   assert(Number(again.headers.get('retry-after')) > 0);
 
-  // Wrong code rejected, right code (the one delivered by SMS) accepted
-  assert.equal((await app.request('/api/auth/verify', 'POST', { phone, code: '000000' })).status, 400);
-  const ok = await app.request('/api/auth/verify', 'POST', { phone, code: sent[0].code });
+  // Wrong code rejected, right code accepted
+  assert.equal((await app.request('/api/auth/verify', 'POST', { email, code: '000000' })).status, 400);
+  const ok = await app.request('/api/auth/verify', 'POST', { email, code: sent[0].code });
   assert.equal(ok.status, 200);
 
-  // Gateway outage surfaces as 502 and leaves no usable code behind
+  // Email outage surfaces as 502 and leaves no usable code behind
   failNext = true;
-  const outage = await app.request('/api/auth/register', 'POST', { fullName: 'Jasur Qodirov', phone: '+998941112233', password: 'secret12' });
+  const outage = await app.request('/api/auth/register', 'POST', { fullName: 'Jasur Qodirov', email: 'jasur@example.uz', password: 'secret12' });
   assert.equal(outage.status, 502);
-  assert.equal((await app.request('/api/auth/verify', 'POST', { phone: '+998941112233', code: '123456' })).status, 400);
+  assert.equal((await app.request('/api/auth/verify', 'POST', { email: 'jasur@example.uz', code: '123456' })).status, 400);
 });
 
-test('registration is refused (not faked) when no SMS gateway is configured outside dev mode', async t => {
+test('registration is refused (not faked) when no email gateway is configured outside dev mode', async t => {
   const app = await start(':memory:', { devOtp: false });
   t.after(() => app.close());
-  const reg = await app.request('/api/auth/register', 'POST', { fullName: 'Test User', phone: '+998901112233', password: 'secret12' });
+  const reg = await app.request('/api/auth/register', 'POST', { fullName: 'Test User', email: 'test@example.uz', password: 'secret12' });
   assert.equal(reg.status, 503);
   const config = await (await app.request('/api/config')).json();
-  assert.equal(config.smsEnabled, false);
+  assert.equal(config.emailEnabled, false);
   assert.equal(config.devOtp, false);
 });
 
@@ -503,7 +513,7 @@ test('micro default scope (Guliston), /api/auth/resend-otp cooldown & PlayMobile
   const sent = [];
   const app = await start(':memory:', {
     devOtp: false,
-    async smsSender(phone, code) { sent.push({ phone, code }); },
+    async emailSender(email, code) { sent.push({ email, code }); },
   });
   t.after(() => app.close());
 
@@ -512,16 +522,16 @@ test('micro default scope (Guliston), /api/auth/resend-otp cooldown & PlayMobile
   assert.equal(cfg.regions.length, 1);
   assert.equal(cfg.regions[0].id, 'guliston');
 
-  const phone = '+998907778899';
-  const reg = await app.request('/api/auth/register', 'POST', { fullName: 'Bobur Karimov', phone, password: 'secret12' });
+  const email = 'bobur@example.uz';
+  const reg = await app.request('/api/auth/register', 'POST', { fullName: 'Bobur Karimov', email, password: 'secret12' });
   assert.equal(reg.status, 201);
 
   // Cooldown enforced on immediate resend
-  const resendBlocked = await app.request('/api/auth/resend-otp', 'POST', { phone });
+  const resendBlocked = await app.request('/api/auth/resend-otp', 'POST', { email });
   assert.equal(resendBlocked.status, 429);
 
   // Sirdaryo non-Guliston coordinate rejected under micro city scope
-  const ver = await app.request('/api/auth/verify', 'POST', { phone, code: sent[0].code });
+  const ver = await app.request('/api/auth/verify', 'POST', { email, code: sent[0].code });
   const cookie = ver.headers.get('set-cookie').split(';')[0];
   const sirdaryoOut = await app.request('/api/reports', 'POST', { ...example, lat: 40.25, lng: 68.50 }, cookie);
   assert.equal(sirdaryoOut.status, 400);
@@ -696,4 +706,255 @@ test('hybrid auto OTP sender falls back from Telegram Gateway to Eskiz on error'
   assert.ok(calls.some(u => u.includes('gatewayapi.telegram.org/sendVerificationMessage')));
   assert.ok(calls.some(u => u.endsWith('/message/sms/send')));
   assert.equal(await sender.checkHealth(), 'ok');
+});
+
+test('Email OTP senders (Resend, Brevo, Webhook) and auto provider selection', async () => {
+  const calls = [];
+  const resend = createResendSender({
+    apiKey: 're_test_123',
+    from: 'TozaPulse <no-reply@tozapulse.uz>',
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, headers: init.headers, body: init.body ? JSON.parse(init.body) : null });
+      if (url.endsWith('/domains')) return new Response('{}', { status: 200 });
+      return new Response(JSON.stringify({ id: 'email-1' }), { status: 200 });
+    },
+  });
+  const rRes = await resend('user@example.uz', '482910', { lang: 'uz', fullName: 'Aziz' });
+  assert.deepEqual(rRes, { channel: 'email', provider: 'resend' });
+  assert.equal(calls[0].body.to[0], 'user@example.uz');
+  assert.match(calls[0].body.text, /482910/);
+  assert.equal(await resend.checkHealth(), 'ok');
+
+  const brevo = createBrevoSender({
+    apiKey: 'xkeysib-test',
+    from: 'no-reply@tozapulse.uz',
+    fetchImpl: async (url, init = {}) => {
+      if (url.endsWith('/account')) return new Response('{}', { status: 401 });
+      const body = JSON.parse(init.body);
+      assert.equal(init.headers['api-key'], 'xkeysib-test');
+      assert.equal(body.to[0].email, 'user@example.uz');
+      return new Response(JSON.stringify({ messageId: 'b-1' }), { status: 201 });
+    },
+  });
+  assert.deepEqual(await brevo('user@example.uz', '112233'), { channel: 'email', provider: 'brevo' });
+  assert.equal(await brevo.checkHealth(), 'rejected');
+
+  const hook = createEmailWebhookSender({
+    url: 'https://mail.hook.local/send',
+    fetchImpl: async () => new Response('{}', { status: 200 }),
+  });
+  assert.deepEqual(await hook('user@example.uz', '998877'), { channel: 'email', provider: 'webhook' });
+
+  const autoSender = createEmailSender({ RESEND_API_KEY: 're_auto_key' });
+  assert.equal(autoSender.providerName, 'resend');
+  assert.equal(createEmailSender({}), null);
+});
+
+function signJwtRs256(privateKey, header, payload) {
+  const h = Buffer.from(JSON.stringify(header)).toString('base64url');
+  const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signer = createSign('RSA-SHA256');
+  signer.update(`${h}.${p}`);
+  signer.end();
+  const s = signer.sign(privateKey).toString('base64url');
+  return `${h}.${p}.${s}`;
+}
+
+test('Google ID Token verifier validates RS256 JWKS and /api/auth/google creates & links verified citizen', async t => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'test-kid-1', use: 'sig', alg: 'RS256' };
+  const clientId = '12345.apps.googleusercontent.com';
+  const nowSec = 1_800_000_000;
+
+  const verifyToken = createGoogleTokenVerifier({
+    clientId,
+    fetchImpl: async () => new Response(JSON.stringify({ keys: [jwk] }), {
+      status: 200,
+      headers: { 'cache-control': 'public, max-age=300' },
+    }),
+  });
+
+  const validJwt = signJwtRs256(
+    privateKey,
+    { alg: 'RS256', kid: 'test-kid-1', typ: 'JWT' },
+    {
+      iss: 'https://accounts.google.com',
+      aud: clientId,
+      sub: 'google-user-101',
+      email: 'Dilshod@gmail.com',
+      email_verified: true,
+      name: 'Dilshod Karimov',
+      exp: nowSec + 300,
+    }
+  );
+  const profile = await verifyToken(validJwt, { nowSec });
+  assert.deepEqual(profile, {
+    sub: 'google-user-101',
+    email: 'dilshod@gmail.com',
+    fullName: 'Dilshod Karimov',
+    picture: null,
+  });
+
+  const wrongAud = signJwtRs256(
+    privateKey,
+    { alg: 'RS256', kid: 'test-kid-1' },
+    { iss: 'https://accounts.google.com', aud: 'other-client', sub: '1', email: 'a@b.com', email_verified: true, exp: nowSec + 300 }
+  );
+  await assert.rejects(() => verifyToken(wrongAud, { nowSec }), /audience/);
+
+  const unverifiedEmail = signJwtRs256(
+    privateKey,
+    { alg: 'RS256', kid: 'test-kid-1' },
+    { iss: 'https://accounts.google.com', aud: clientId, sub: '1', email: 'a@b.com', email_verified: false, exp: nowSec + 300 }
+  );
+  await assert.rejects(() => verifyToken(unverifiedEmail, { nowSec }), /not verified/);
+
+  const app = await start(':memory:', {
+    googleClientId: clientId,
+    verifyGoogleToken: async cred => verifyToken(cred, { nowSec }),
+  });
+  t.after(() => app.close());
+
+  const cfg = await (await app.request('/api/config')).json();
+  assert.equal(cfg.googleEnabled, true);
+  assert.equal(cfg.googleClientId, clientId);
+
+  const gLogin = await app.request('/api/auth/google', 'POST', { credential: validJwt });
+  assert.equal(gLogin.status, 200);
+  const gCookie = gLogin.headers.get('set-cookie').split(';')[0];
+  const gBody = await gLogin.json();
+  assert.equal(gBody.authenticated, true);
+  assert.equal(gBody.citizen.authProvider, 'google');
+  assert.equal(gBody.citizen.maskedEmail, 'di***@gmail.com');
+
+  // Google-authenticated citizen can submit a civic report without SMS or phone
+  const rep = await app.request('/api/reports', 'POST', { ...example, address: 'Guliston, Amir Temur 5' }, gCookie);
+  assert.equal(rep.status, 201);
+
+  // Password login explains to use Google when password_hash is NULL
+  const pwAttempt = await app.request('/api/auth/login', 'POST', { identifier: 'dilshod@gmail.com', password: 'anypassword' });
+  assert.equal(pwAttempt.status, 401);
+});
+
+test('Legacy SQLite citizens table migration preserves existing residents and supports NULL phone', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE citizens (
+      id TEXT PRIMARY KEY,
+      full_name TEXT NOT NULL,
+      phone TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      verified INTEGER NOT NULL DEFAULT 0,
+      total_points INTEGER NOT NULL DEFAULT 0,
+      available_points INTEGER NOT NULL DEFAULT 0,
+      created TEXT NOT NULL
+    );
+    INSERT INTO citizens(id, full_name, phone, password_hash, verified, total_points, available_points, created)
+    VALUES('c1', 'Eski Fuqaro', '+998901234567', 'salt:hash', 1, 50, 50, '2026-01-01T00:00:00.000Z');
+  `);
+
+  initAuth(db);
+
+  const migrated = db.prepare('SELECT id, full_name, phone, auth_provider, total_points FROM citizens WHERE id = ?').get('c1');
+  assert.equal(migrated.full_name, 'Eski Fuqaro');
+  assert.equal(migrated.phone, '+998901234567');
+  assert.equal(migrated.auth_provider, 'phone');
+  assert.equal(migrated.total_points, 50);
+
+  db.prepare(`
+    INSERT INTO citizens(id, full_name, email, phone, google_sub, auth_provider, password_hash, verified, created)
+    VALUES('c2', 'Google Fuqaro', 'google@example.com', NULL, 'sub-2', 'google', NULL, 1, '2026-12-15T00:00:00.000Z')
+  `).run();
+  const gRow = db.prepare('SELECT email, phone FROM citizens WHERE id = ?').get('c2');
+  assert.equal(gRow.email, 'google@example.com');
+  assert.equal(gRow.phone, null);
+  db.close();
+});
+
+test('Stage 4 Operator RBAC: register without SMS, pending block, Super Admin approval, audit KPIs, instant suspend, password reset', async t => {
+  const app = await start(':memory:');
+  t.after(() => app.close());
+
+  const { cookie: citizenCookie } = await registerCitizen(app, { fullName: 'Murodjon', email: 'murod@example.uz' });
+  const created = await (await app.request('/api/reports', 'POST', { ...example, address: 'Guliston, Navoiy 99' }, citizenCookie)).json();
+
+  // Operator submits application without any phone/SMS
+  const reg = await app.request('/api/operators/register', 'POST', {
+    fullName: 'Sardorbek Operator',
+    email: 'sardor.op@guliston.uz',
+    organization: 'Guliston obodonlashtirish',
+    position: 'Dispetcher',
+    password: 'op-password-123',
+  });
+  assert.equal(reg.status, 201);
+  const regJson = await reg.json();
+  assert.equal(regJson.pendingApproval, true);
+  assert.equal(regJson.operator.status, 'pending');
+  const opId = regJson.operator.id;
+
+  // Pending operator cannot log in yet
+  const pendingLogin = await app.request('/api/session', 'POST', {
+    email: 'sardor.op@guliston.uz',
+    password: 'op-password-123',
+  });
+  assert.equal(pendingLogin.status, 403);
+
+  // Super Admin logs in with master password and approves the operator
+  const adminLogin = await app.request('/api/session', 'POST', { password });
+  assert.equal(adminLogin.status, 200);
+  assert.equal((await adminLogin.json()).operator.role, 'super_admin');
+  const adminCookie = adminLogin.headers.get('set-cookie').split(';')[0];
+
+  const approve = await app.request(`/api/operators/${opId}/approve`, 'POST', {}, adminCookie);
+  assert.equal(approve.status, 200);
+  assert.equal((await approve.json()).operator.status, 'active');
+
+  // Approved operator logs in, gets blocked from admin routes (403), and handles reports
+  const opLogin = await app.request('/api/session', 'POST', {
+    email: 'sardor.op@guliston.uz',
+    password: 'op-password-123',
+  });
+  assert.equal(opLogin.status, 200);
+  const opBody = await opLogin.json();
+  assert.equal(opBody.operator.role, 'operator');
+  const opCookie = opLogin.headers.get('set-cookie').split(';')[0];
+
+  assert.equal((await app.request('/api/operators', 'GET', undefined, opCookie)).status, 403);
+
+  const reviewRes = await app.request('/api/reports/' + created.id, 'PATCH', {
+    domain: 'waste',
+    type: 'household',
+    size: 'medium',
+    status: 'reviewed',
+    version: 1,
+  }, opCookie);
+  assert.equal(reviewRes.status, 200);
+
+  const assignRes = await app.request('/api/jobs/' + created.id + '/assign', 'POST', {
+    version: 2,
+    crew: 'Brigada 7',
+  }, opCookie);
+  assert.equal(assignRes.status, 200);
+
+  // Super Admin sees operator KPI stats and audit log entries
+  const opsList = await (await app.request('/api/operators', 'GET', undefined, adminCookie)).json();
+  const sardor = opsList.operators.find(o => o.id === opId);
+  assert.equal(sardor.stats.reviewed, 1);
+  assert.equal(sardor.stats.assigned, 1);
+  assert.equal(sardor.stats.activeSessions, 1);
+
+  const audit = await (await app.request(`/api/operators/audit?operatorId=${opId}`, 'GET', undefined, adminCookie)).json();
+  assert.equal(audit.entries.some(e => e.action === 'report_review' && e.targetId === created.id), true);
+  assert.equal(audit.entries.some(e => e.action === 'crew_assign' && e.details === 'Brigada 7'), true);
+
+  // Super Admin suspends operator -> existing cookie is immediately rejected (401)
+  const suspendRes = await app.request(`/api/operators/${opId}/suspend`, 'POST', { reason: 'Ta‘tilga chiqdi' }, adminCookie);
+  assert.equal(suspendRes.status, 200);
+  assert.equal((await app.request('/api/reports', 'GET', undefined, opCookie)).status, 401);
+
+  // Reactivate + reset password -> new password works
+  assert.equal((await app.request(`/api/operators/${opId}/approve`, 'POST', {}, adminCookie)).status, 200);
+  assert.equal((await app.request(`/api/operators/${opId}/reset-password`, 'POST', { newPassword: 'new-strong-password-99' }, adminCookie)).status, 200);
+  assert.equal((await app.request('/api/session', 'POST', { email: 'sardor.op@guliston.uz', password: 'op-password-123' })).status, 401);
+  assert.equal((await app.request('/api/session', 'POST', { email: 'sardor.op@guliston.uz', password: 'new-strong-password-99' })).status, 200);
 });

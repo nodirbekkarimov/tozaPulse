@@ -143,6 +143,8 @@ export function operations({
   aiConfig = {},
   lang = 'uz',
   isCrewSubmission = false,
+  actor = null,
+  onAudit = null,
 }) {
   const fail = message => { throw new RequestError(409, message); };
 
@@ -164,6 +166,7 @@ export function operations({
       );
       db.prepare('INSERT INTO pilots(day, baseline, actual, stops, base_time, actual_time) VALUES(?, ?, ?, ?, ?, ?)')
         .run(d.day, d.baseline, d.actual, d.stops, d.base_time, d.actual_time);
+      onAudit?.({ action: 'pilot_record', targetType: 'pilot', targetId: d.day, details: `${d.stops} bekat` });
       return send(res, 201, { saved: true });
     }
 
@@ -214,6 +217,7 @@ export function operations({
       );
     }
 
+    let auditEntry = null;
     db.exec('BEGIN IMMEDIATE');
     try {
       const current = getReport.get(id);
@@ -230,6 +234,7 @@ export function operations({
           .run(id, d.crew.trim());
         db.prepare('INSERT INTO crew_links(id, token) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET token = excluded.token')
           .run(id, randomBytes(32).toString('hex'));
+        auditEntry = { action: 'crew_assign', targetType: 'report', targetId: id, details: d.crew.trim() };
       } else if (action === 'finish') {
         const job = db.prepare('SELECT crew FROM jobs WHERE id = ?').get(id);
         if (!job?.crew || current.status !== 'reviewed') fail('Avval brigada biriktiring.');
@@ -257,11 +262,12 @@ export function operations({
           );
           db.prepare("UPDATE reports SET status = 'proof_submitted' WHERE id = ?").run(id);
         } else {
+          const verifierLabel = actor?.fullName || 'operator';
           db.prepare(`
             UPDATE jobs SET
               proof = ?, mime = ?, closed = ?, proof_hash = ?, proof_submitted_at = ?,
               proof_ai_verified = ?, proof_ai_score = ?, proof_ai_note = ?,
-              proof_verified_by = 'operator', proof_rejection_reason = NULL
+              proof_verified_by = ?, proof_rejection_reason = NULL
             WHERE id = ?
           `).run(
             uploadedProof.bytes,
@@ -272,6 +278,7 @@ export function operations({
             proofAi.verified === null ? null : Number(Boolean(proofAi.verified)),
             proofAi.score,
             proofAi.reason,
+            verifierLabel,
             id
           );
           db.prepare("UPDATE reports SET status = 'resolved' WHERE id = ?").run(id);
@@ -284,13 +291,15 @@ export function operations({
               note: current.address,
             });
           }
+          auditEntry = { action: 'report_finish', targetType: 'report', targetId: id, details: current.address };
         }
       } else if (action === 'verify-proof') {
         if (current.status !== 'proof_submitted') fail(msg(lang, 'proofNotSubmitted'));
         const approve = Boolean(d.approve);
         if (approve) {
-          db.prepare("UPDATE jobs SET closed = ?, proof_verified_by = 'operator', proof_rejection_reason = NULL WHERE id = ?")
-            .run(now, id);
+          const verifierLabel = actor?.fullName || 'operator';
+          db.prepare("UPDATE jobs SET closed = ?, proof_verified_by = ?, proof_rejection_reason = NULL WHERE id = ?")
+            .run(now, verifierLabel, id);
           db.prepare("UPDATE reports SET status = 'resolved' WHERE id = ?").run(id);
           if (current.citizen_id) {
             awardPoints(db, {
@@ -301,6 +310,7 @@ export function operations({
               note: current.address,
             });
           }
+          auditEntry = { action: 'proof_approve', targetType: 'report', targetId: id, details: current.address };
         } else {
           const reason = typeof d.reason === 'string' ? d.reason.trim() : '';
           requireValue(reason.length >= 3 && reason.length <= 300, msg(lang, 'proofRejectReasonRequired'));
@@ -310,6 +320,7 @@ export function operations({
             WHERE id = ?
           `).run(reason, id);
           db.prepare("UPDATE reports SET status = 'reviewed' WHERE id = ?").run(id);
+          auditEntry = { action: 'proof_reject', targetType: 'report', targetId: id, details: reason };
         }
       } else if (action === 'merge') {
         const target = typeof d.target === 'string' && getReport.get(d.target);
@@ -339,6 +350,7 @@ export function operations({
         });
         db.prepare('UPDATE reports SET reports = ?, severity_score = ?, severity_level = ?, updated = ?, version = version + 1 WHERE id = ?')
           .run(nextReportsCount, sev.score, sev.level, now, target.id);
+        auditEntry = { action: 'report_merge', targetType: 'report', targetId: id, details: '-> ' + target.id };
       } else {
         throw new RequestError(404, msg(lang, 'notFound'));
       }
@@ -348,6 +360,10 @@ export function operations({
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;
+    }
+
+    if (auditEntry && !isCrewSubmission) {
+      onAudit?.(auditEntry);
     }
 
     return send(res, 200, {
