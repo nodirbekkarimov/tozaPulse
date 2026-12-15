@@ -839,6 +839,7 @@ test('Google ID Token verifier validates RS256 JWKS and /api/auth/google creates
 test('Legacy SQLite citizens table migration preserves existing residents and supports NULL phone', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(`
+    PRAGMA foreign_keys = ON;
     CREATE TABLE citizens (
       id TEXT PRIMARY KEY,
       full_name TEXT NOT NULL,
@@ -849,11 +850,39 @@ test('Legacy SQLite citizens table migration preserves existing residents and su
       available_points INTEGER NOT NULL DEFAULT 0,
       created TEXT NOT NULL
     );
+    CREATE TABLE citizen_sessions (
+      token TEXT PRIMARY KEY,
+      citizen_id TEXT NOT NULL REFERENCES citizens(id),
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE cleanspot_ledger (
+      id TEXT PRIMARY KEY,
+      citizen_id TEXT NOT NULL REFERENCES citizens(id),
+      event_type TEXT NOT NULL,
+      report_id TEXT,
+      points INTEGER NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created TEXT NOT NULL
+    );
+    CREATE TABLE reward_redemptions (
+      id TEXT PRIMARY KEY,
+      citizen_id TEXT NOT NULL REFERENCES citizens(id),
+      reward_code TEXT NOT NULL,
+      cost INTEGER NOT NULL,
+      voucher_code TEXT NOT NULL,
+      created TEXT NOT NULL
+    );
     INSERT INTO citizens(id, full_name, phone, password_hash, verified, total_points, available_points, created)
     VALUES('c1', 'Eski Fuqaro', '+998901234567', 'salt:hash', 1, 50, 50, '2026-01-01T00:00:00.000Z');
+    INSERT INTO citizen_sessions(token, citizen_id, expires_at) VALUES('tok-1', 'c1', 9999999999999);
+    INSERT INTO cleanspot_ledger(id, citizen_id, event_type, points, created) VALUES('led-1', 'c1', 'report_verified', 10, '2026-01-01T00:00:00.000Z');
+    INSERT INTO reward_redemptions(id, citizen_id, reward_code, cost, voucher_code, created) VALUES('red-1', 'c1', 'eco_certificate', 50, 'CS-1111-2222', '2026-01-01T00:00:00.000Z');
   `);
 
   initAuth(db);
+
+  assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 
   const migrated = db.prepare('SELECT id, full_name, phone, auth_provider, total_points FROM citizens WHERE id = ?').get('c1');
   assert.equal(migrated.full_name, 'Eski Fuqaro');
