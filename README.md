@@ -1,13 +1,13 @@
 # TozaPulse 2.0
 
-**TozaPulse** — Shahar darajasidan (Guliston shahri) viloyat (Sirdaryo) va respublika (O‘zbekiston) miqyosigacha kengayadigan, **Open311** standartidagi ochiq fuqarolik monitoringi va **CleanSpot** rag‘batlantirish platformasi.
+**TozaPulse** — Guliston shahri (mikro daraja) uchun **Open311** standartidagi ochiq fuqarolik monitoringi, AI tahlili, geofencing va **CleanSpot** rag‘batlantirish platformasi.
 
 ## Asosiy imkoniyatlar
 
-- **Mikro → Mezo → Makro kengayish va Geofencing (`lib/geofence.mjs`)**: Guliston shahri, Sirdaryo viloyati va O‘zbekiston Respublikasi chegaralari bo‘yicha poligon geofencing, koordinatalarni tekshirish va JPEG EXIF GPS aniqlash.
+- **Geofencing (`lib/geofence.mjs`)**: Guliston shahri chegarasi bo‘yicha poligon geofencing (`TOZAPULSE_SCOPE=city` standart), koordinatalarni tekshirish va JPEG EXIF GPS aniqlash.
 - **Ko‘p tarmoqli Open311 taksonomiyasi (`lib/taxonomy.mjs`)**: Chiqindi monitoringi bilan birga buzilgan yo‘l chetlari/bordyurlar (`road_damage`), ishlamaydigan ko‘cha chiroqlari (`street_lighting`), ariq/drenaj (`drainage`) va yashil hududlar (`green_space`).
-- **Avtomatik AI tahlil — ResNet-50 + Gemini 3.5 Vision (`lib/ai.mjs`, `ml/resnet50_service.py`)**: Murojaat saqlanishi bilanoq orqa fonda avtomatik tahlil ishga tushadi (`autoAnalyze: true`), rasmni tasniflaydi, soxta/bo‘sh rasmlarni filtrlaydi (`ai_valid`) va 0–100 standartlashtirilgan **og‘irlik darajasi (`severity_score`: `low` / `medium` / `high` / `critical`)** ni hisoblaydi.
-- **Haqiqiy SMS OTP identifikatsiyasi (`lib/auth.mjs`, `lib/sms.mjs`)**: Ortiqcha va noqonuniy savollarsiz (pasport/JSHSHIR so‘ralmaydi) minimal qonuniy identifikatsiya: ism-familiya, `+998` telefon va Eskiz.uz / Twilio / Webhook orqali SMS tasdiqlash (anti-spam cooldown va soatlik limitlar bilan).
+- **Barqaror AI tahlil — ResNet-50 + Gemini 3.5 Vision (`lib/ai.mjs`)**: Murojaat saqlanishi bilanoq orqa fonda avtomatik tahlil (`autoAnalyze: true`), vaqtinchalik xatolarda retry + fallback (`gemini-3.5-flash`), rasm hash keshi va operator uchun qayta urinish imkoniyati.
+- **Haqiqiy SMS OTP identifikatsiyasi (`lib/auth.mjs`, `lib/sms.mjs`)**: Eskiz.uz, PlayMobile, Twilio yoki Webhook orqali SMS tasdiqlash va `/api/auth/resend-otp` qayta yuborish (cooldown va soatlik limitlar bilan).
 - **Proof of Work (`operations.mjs`)**: Brigada tozalashdan keyingi rasm va 150 m geofence doirasidagi GPS koordinatasini yuklaydi (`proof_submitted`); operator "Oldin vs Keyin" rasmini va AI dalil tekshiruvini ko‘rib tasdiqlagandan keyingina murojaat `resolved` bo‘ladi.
 - **CleanSpot 4 darajali rag‘batlantirish (`lib/cleanspot.mjs`)**:
   1. *Eko-Kuzatuvchi* (0–99 EcoBall)
@@ -35,13 +35,14 @@ TOZAPULSE_DEV_OTP=1 node server.mjs
 - `GEMINI_MODEL` — standart `gemini-3.5-flash-lite`
 - `RESNET50_ENDPOINT` — ixtiyoriy PyTorch ResNet-50 mikroservis manzili (masalan, `http://127.0.0.1:8000`)
 - `HF_API_TOKEN` — ixtiyoriy Hugging Face `microsoft/resnet-50` Inference API tokeni
-- `SMS_PROVIDER` — `eskiz`, `twilio` yoki `webhook` (ko‘rsatilmasa kalitlar bo‘yicha avtomatik aniqlanadi)
+- `SMS_PROVIDER` — `eskiz`, `playmobile`, `twilio` yoki `webhook` (ko‘rsatilmasa kalitlar bo‘yicha avtomatik aniqlanadi)
 - `ESKIZ_EMAIL`, `ESKIZ_PASSWORD`, `ESKIZ_FROM` (standart `4546`) — Eskiz.uz SMS shlyuzi
+- `PLAYMOBILE_LOGIN`, `PLAYMOBILE_PASSWORD`, `PLAYMOBILE_ORIGINATOR` (standart `3700`) — PlayMobile SMS shlyuzi
 - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` / `TWILIO_MESSAGING_SERVICE_SID` — Twilio SMS shlyuzi
 - `SMS_PROVIDER_URL` — umumiy JSON webhook SMS shlyuzi (`{ phone, code, message }`)
 - `SMS_TEMPLATE` — SMS matni shabloni (standart `TozaPulse tasdiqlash kodi: {code}`)
 - `TOZAPULSE_DEV_OTP` — faqat mahalliy ishlab chiqish va avtomatik testlar uchun (`1` bo‘lsa SMS shlyuzsiz OTP kodni API javobida qaytaradi; production da o‘chirilgan)
-- `TOZAPULSE_SCOPE` — `city` (Guliston), `region` (Sirdaryo, standart), `republic` (O‘zbekiston)
+- `TOZAPULSE_SCOPE` — standart `city` (Guliston shahri; kelajakda `region` yoki `republic` ga oshirilishi mumkin)
 - `TOZAPULSE_DB` — SQLite baza fayli yo‘li (standart `data/tozapulse.sqlite`)
 - `SECURE_COOKIES=1` — HTTPS proksi ortida majburiy
 

@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from './server.mjs';
-import { createEskizSender, createOtpLimiter } from './lib/sms.mjs';
+import { createEskizSender, createPlayMobileSender, createOtpLimiter } from './lib/sms.mjs';
+import { safeParseJson } from './lib/ai.mjs';
 import { tierForPoints } from './lib/cleanspot.mjs';
 import { computeSeverity } from './lib/ai.mjs';
 import { evaluateGeofence, verifyProofGeofence } from './lib/geofence.mjs';
@@ -17,7 +18,7 @@ const otherPhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAA
 const example = { address: 'Guliston, Navoiy 12', note: 'Konteyner to‘lgan', lat: 40.49, lng: 68.77, photo };
 
 async function start(database, options) {
-  const server = createApp({ password, database, devOtp: true, autoAnalyze: false, ...options });
+  const server = createApp({ password, database, devOtp: true, autoAnalyze: false, retryDelayMs: 0, ...options });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -490,4 +491,125 @@ test('AI analysis runs automatically after a consented report and updates severi
   assert.equal(report.ai_valid, true);
   assert.equal(report.ai_provider, 'gemini');
   assert(report.severity_score > 30);
+});
+
+test('micro default scope (Guliston), /api/auth/resend-otp cooldown & PlayMobile sender', async t => {
+  const sent = [];
+  const app = await start(':memory:', {
+    devOtp: false,
+    async smsSender(phone, code) { sent.push({ phone, code }); },
+  });
+  t.after(() => app.close());
+
+  const cfg = await (await app.request('/api/config')).json();
+  assert.equal(cfg.serviceScope, 'city');
+  assert.equal(cfg.regions.length, 1);
+  assert.equal(cfg.regions[0].id, 'guliston');
+
+  const phone = '+998907778899';
+  const reg = await app.request('/api/auth/register', 'POST', { fullName: 'Bobur Karimov', phone, password: 'secret12' });
+  assert.equal(reg.status, 201);
+
+  // Cooldown enforced on immediate resend
+  const resendBlocked = await app.request('/api/auth/resend-otp', 'POST', { phone });
+  assert.equal(resendBlocked.status, 429);
+
+  // Sirdaryo non-Guliston coordinate rejected under micro city scope
+  const ver = await app.request('/api/auth/verify', 'POST', { phone, code: sent[0].code });
+  const cookie = ver.headers.get('set-cookie').split(';')[0];
+  const sirdaryoOut = await app.request('/api/reports', 'POST', { ...example, lat: 40.25, lng: 68.50 }, cookie);
+  assert.equal(sirdaryoOut.status, 400);
+
+  // PlayMobile sender + Eskiz error payload check
+  const pmCalls = [];
+  const pm = createPlayMobileSender({
+    login: 'u', password: 'p', originator: '3700', template: 'Code: {code}',
+    async fetchImpl(url, opts) {
+      pmCalls.push({ url, body: JSON.parse(opts.body) });
+      return Response.json({ status: 'ok' });
+    },
+  });
+  await pm('+998901234567', '654321');
+  assert.equal(pmCalls[0].body.messages[0].recipient, '998901234567');
+  assert.equal(pmCalls[0].body.messages[0].sms.content.text, 'Code: 654321');
+
+  const eskizErr = createEskizSender({
+    email: 'a', password: 'b', template: '{code}',
+    async fetchImpl(url) {
+      if (url.endsWith('/auth/login')) return Response.json({ data: { token: 'tk' } });
+      return Response.json({ status: 'error', message: 'Invalid template' });
+    },
+  });
+  await assert.rejects(() => eskizErr('+998901234567', '111222'), /Invalid template/);
+});
+
+test('AI resilience: transient 503 retry, fallback model on 404, fenced JSON, hash cache, and failed status retry', async t => {
+  const md = safeParseJson('```json\n{"type":"household","size":"small"}\n```');
+  assert.equal(md.type, 'household');
+
+  let calls = [];
+  let failAll = false;
+  const app = await start(':memory:', {
+    autoAnalyze: true,
+    visionKey: 'simulated-key',
+    model: 'gemini-3.5-flash-lite',
+    fallbackModel: 'gemini-3.5-flash',
+    async visionFetch(url) {
+      calls.push(url);
+      if (failAll) return new Response(null, { status: 500 });
+      // Call 1 returns transient 503, Call 2 returns 404 on primary, Call 3 succeeds on fallback with fenced JSON
+      if (calls.length === 1) return new Response(null, { status: 503 });
+      if (url.includes('gemini-3.5-flash-lite')) return new Response(null, { status: 404 });
+      return Response.json({
+        candidates: [{
+          finishReason: 'STOP',
+          content: {
+            parts: [{
+              text: '```json\n{"is_valid_issue":true,"validation_reason":"Broken lamp","domain":"street_lighting","type":"lamp_out","size":"medium","severity_hint":70,"confidence":0.9}\n```',
+            }],
+          },
+        }],
+      });
+    },
+  });
+  t.after(() => app.close());
+
+  const { cookie } = await registerCitizen(app);
+
+  // Pre-validate triggers retry + fallback and caches result by photo hash
+  const pre = await app.request('/api/ai/validate', 'POST', { photo, domain: 'waste', category: 'unknown' }, cookie);
+  assert.equal(pre.status, 200);
+  const preBody = await pre.json();
+  assert.equal(preBody.domain, 'street_lighting');
+  assert.equal(preBody.type, 'lamp_out');
+
+  const countBeforeSecondValidate = calls.length;
+  const preCached = await app.request('/api/ai/validate', 'POST', { photo, domain: 'waste', category: 'unknown' }, cookie);
+  assert.equal(preCached.status, 200);
+  assert.equal(calls.length, countBeforeSecondValidate, 'identical photo hash served from AI cache');
+
+  // When background auto-analysis fails, ai_status becomes 'failed' and operator can retry
+  failAll = true;
+  const created = await (await app.request('/api/reports', 'POST', {
+    ...example,
+    photo: otherPhoto,
+    consentProvider: 'gemini',
+  }, cookie)).json();
+
+  const op = (await app.request('/api/session', 'POST', { password })).headers.get('set-cookie').split(';')[0];
+  let row;
+  for (let i = 0; i < 40; i++) {
+    await new Promise(resolve => setTimeout(resolve, 30));
+    row = (await (await app.request('/api/reports', 'GET', undefined, op)).json()).reports[0];
+    if (row.ai_status === 'failed') break;
+  }
+  assert.equal(row.ai_status, 'failed');
+
+  // Recover and retry via operator button
+  failAll = false;
+  const retry = await app.request('/api/reports/' + created.id + '/analysis', 'POST', undefined, op);
+  assert.equal(retry.status, 200);
+  const retried = await retry.json();
+  assert.equal(retried.ai_status, 'done');
+  assert.equal(retried.ai_type, 'lamp_out');
 });

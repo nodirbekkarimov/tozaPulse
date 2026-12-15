@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#103c2c">
-  <meta name="description" content="TozaPulse — Open311 standartli shahar va respublika monitoringi, ResNet-50 AI tasniflash, geofencing va CleanSpot rag‘batlantirish platformasi.">
-  <title>TozaPulse · Guliston → Sirdaryo → O‘zbekiston</title>
+  <meta name="description" content="TozaPulse · Guliston — shahar muammolari monitoringi, AI tasniflash, geofencing va CleanSpot rag‘batlantirish platformasi.">
+  <title>TozaPulse · Guliston</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="stylesheet" href="/styles.css">
@@ -16,7 +16,7 @@
   <div class="shell top-inner">
     <a href="#" class="brand">
       <span class="mark" aria-hidden="true"></span>
-      <span class="brand-text">TozaPulse <span class="brand-city" data-i18n="brandScope">· Guliston → Sirdaryo → O‘zbekiston</span></span>
+      <span class="brand-text">TozaPulse <span class="brand-city" data-i18n="brandScope">· Guliston</span></span>
     </a>
 
     <nav data-i18n-aria="navAria" aria-label="Bo‘limlar">
@@ -47,7 +47,7 @@
   <section id="resident">
     <div class="hero resident-hero">
       <div class="hero-content">
-        <p class="kicker" data-i18n="heroKicker">MIKRO → MEZO → MAKRO · GULISTON / SIRDARYO</p>
+        <p class="kicker" data-i18n="heroKicker">GULISTON SHAHRI</p>
         <h1 data-i18n="heroTitle">Shahar muammosini xabar qiling</h1>
         <p class="hero-lead" data-i18n="heroLead">Chiqindi, buzilgan yo‘l chetlari, ishlamaydigan ko‘cha chiroqlari va ariq muammolarini yuboring. Anonim murojaatlar o‘rniga ochiq identifikatsiya va AI validatsiya ishlaydi.</p>
       </div>
@@ -90,8 +90,9 @@
             <p id="pilot-otp-banner" class="pilot-summary" hidden></p>
             <label for="otp-code" data-i18n="otpLabel">6 xonali tasdiqlash kodi</label>
             <div class="tracking-input-row">
-              <input id="otp-code" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="123456" required>
+              <input id="otp-code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" placeholder="123456" required>
               <button type="submit" class="primary" data-i18n="otpVerifyBtn">Tasdiqlash va davom etish</button>
+              <button type="button" id="otp-resend" class="secondary" data-i18n="otpResendBtn">Kodni qayta yuborish</button>
               <button type="button" id="otp-back" class="secondary" data-i18n="otpBackBtn">Orqaga</button>
             </div>
           </form>
@@ -127,19 +128,9 @@
             <input id="address" data-i18n-placeholder="addressPlaceholder" placeholder="Masalan, Navoiy ko‘chasi, 12-uy yonida" required minlength="5" maxlength="180">
           </div>
 
-          <div class="map-heading map-heading-flex">
-            <div>
-              <h3 data-i18n="locationHeading">Joylashuv va Geofencing</h3>
-              <p class="muted" id="map-instructions" data-i18n="locationHint">Xaritada joyni bosing yoki strelkalar bilan yurib Enter tugmasini bosing.</p>
-            </div>
-            <div class="region-switch">
-              <label for="region-focus" class="muted" data-i18n="regionLabel">Hudud miqyosi</label>
-              <select id="region-focus">
-                <option value="guliston">Guliston (Mikro)</option>
-                <option value="sirdaryo">Sirdaryo (Mezo)</option>
-                <option value="uzbekistan">O‘zbekiston (Makro)</option>
-              </select>
-            </div>
+          <div class="map-heading">
+            <h3 data-i18n="locationHeading">Joylashuv va Geofencing</h3>
+            <p class="muted" id="map-instructions" data-i18n="locationHint">Xaritada joyni bosing yoki strelkalar bilan yurib Enter tugmasini bosing.</p>
           </div>
 
           <div id="resident-map" class="city-map"></div>
@@ -258,13 +249,13 @@
     </section>
   </section>
 
-  <!-- OPEN DATA & MICRO->MACRO ROADMAP VIEW -->
+  <!-- OPEN DATA VIEW -->
   <section id="opendata" hidden>
     <div class="hero compact">
       <div class="hero-content">
         <p class="kicker" data-i18n="openDataKicker">OCHIQ STANDART · OPEN311 & GEOJSON</p>
-        <h1 data-i18n="openDataTitle">Ochiq ma’lumotlar va Makro rivojlanish rejasi</h1>
-        <p class="hero-lead" data-i18n="openDataLead">Shaharlararo va respublika miqyosida kengayish uchun standartlashtirilgan, shaxsiy ma’lumotlardan xoli ochiq API.</p>
+        <h1 data-i18n="openDataTitle">Guliston shahri ochiq ma’lumotlari</h1>
+        <p class="hero-lead" data-i18n="openDataLead">Shaxsiy ma’lumotlardan xoli, Open311 va GeoJSON standartidagi shahar murojaatlari statistikasi hamda ochiq API.</p>
       </div>
     </div>
 
@@ -272,8 +263,8 @@
 
     <div class="opendata-grid">
       <section class="panel">
-        <h2 data-i18n="openDataRoadmapTitle">Mikrodan Makro darajaga kengayish xaritasi</h2>
-        <div class="roadmap-list" id="opendata-roadmap"></div>
+        <h2 data-i18n="openDataDomainsTitle">Yo‘nalishlar bo‘yicha statistika</h2>
+        <div class="roadmap-list" id="opendata-domains"></div>
       </section>
 
       <section class="panel">

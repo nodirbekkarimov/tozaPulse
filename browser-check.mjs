@@ -174,21 +174,36 @@ try {
   const tracking = await evaluate(q('#tracking-id') + '.value');
   console.log('Geofence, AI ResNet-50/Gemini precheck, and multi-domain submit: OK');
 
-  // 4. Desktop & Mobile responsive check (zero horizontal overflow)
-  for (const [w, h, mob] of [[1280, 900, false], [390, 844, true]]) {
-    await call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: mob });
-    await delay(150);
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, `Overflow at ${w}px`);
+  // 4. Multi-viewport responsive check across all 4 tabs (zero horizontal overflow)
+  async function assertFitsViewport(label) {
+    for (const [w, h, mob] of [[360, 780, true], [390, 844, true], [768, 1024, false], [1280, 900, false]]) {
+      await call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: mob });
+      await delay(120);
+      const fit = await evaluate(`(() => {
+        const header = document.querySelector('.top-inner')?.getBoundingClientRect();
+        return {
+          overflow: document.documentElement.scrollWidth > window.innerWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+          headerRight: header ? Math.round(header.right) : 0,
+        };
+      })()`);
+      assert.equal(fit.overflow, false, `Horizontal overflow on ${label} at ${w}px (${fit.scrollWidth} > ${fit.innerWidth})`);
+      assert(fit.headerRight <= w + 2, `Header overflow on ${label} at ${w}px (${fit.headerRight} > ${w})`);
+    }
+    await call('Emulation.clearDeviceMetricsOverride');
   }
-  await call('Emulation.clearDeviceMetricsOverride');
-  console.log('Responsive layout (desktop & 390px mobile): OK');
+  await assertFitsViewport('resident');
 
-  // 5. Open Data & CleanSpot tabs
+  // 5. Open Data & CleanSpot tabs (plus responsive checks)
   await click('#opendata-tab');
   await until(visible('#opendata-kpis .stat'));
+  await until(visible('#opendata-domains .roadmap-card'));
+  await assertFitsViewport('opendata');
   await click('#cleanspot-tab');
   await until(visible('.tier-card'));
-  console.log('OpenData & CleanSpot tabs: OK');
+  await assertFitsViewport('cleanspot');
+  console.log('Responsive layout (360px, 390px, 768px, 1280px across tabs) & OpenData/CleanSpot: OK');
 
   // 6. Operator review, AI analysis, Crew Proof-of-Work upload + GPS, Operator verification -> CleanSpot points!
   await click('#operator-tab');
@@ -200,7 +215,8 @@ try {
   assert.equal(await evaluate(q('#guide-title') + '.textContent.length > 0'), true);
   await click('#guide-close');
   assert.equal(await evaluate(visible('#operator-help')), true);
-  console.log('Operator onboarding guide and help card: OK');
+  await assertFitsViewport('operator');
+  console.log('Operator onboarding guide, help card, and responsive checks: OK');
 
   await click('.report form button[type="submit"]');
   await until(visible('.report-actions input'));

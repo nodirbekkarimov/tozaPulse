@@ -74,6 +74,8 @@ export function normalizeReport(row) {
     severity_level: row.severity_level ?? 'low',
     ai_valid: row.ai_valid === null || row.ai_valid === undefined ? null : Boolean(row.ai_valid),
     ai_labels: parseLabels(row.ai_labels),
+    ai_status: row.ai_status ?? (row.ai_type ? 'done' : 'idle'),
+    ai_error: row.ai_error ?? null,
     consent: row.consent === 2,
     reporter_name: row.reporter_name ?? null,
     reporter_verified: Boolean(row.reporter_verified ?? row.citizen_id),

@@ -7,6 +7,7 @@ primary_region = "fra"
 [env]
   NODE_ENV = "production"
   TOZAPULSE_TRUST_FLY_PROXY = "1"
+  TOZAPULSE_SCOPE = "city"
 
 [[mounts]]
   source = "tozapulse_data"

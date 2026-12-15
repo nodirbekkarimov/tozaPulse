@@ -288,13 +288,63 @@ function setAuthMode(mode) {
   feedback('auth-feedback');
 }
 
+let otpTimer = 0;
+function stopOtpCooldown() {
+  clearInterval(otpTimer);
+  otpTimer = 0;
+  const resendBtn = $('otp-resend');
+  if (resendBtn) {
+    resendBtn.disabled = false;
+    resendBtn.textContent = t('otpResendBtn');
+  }
+}
+
+function startOtpCooldown(seconds = 60) {
+  stopOtpCooldown();
+  const resendBtn = $('otp-resend');
+  if (!resendBtn) return;
+  let remaining = Math.max(1, Math.round(seconds));
+  resendBtn.disabled = true;
+  resendBtn.textContent = t('otpResendWait', { sec: remaining });
+  otpTimer = setInterval(() => {
+    remaining--;
+    if (remaining <= 0) {
+      stopOtpCooldown();
+      return;
+    }
+    resendBtn.textContent = t('otpResendWait', { sec: remaining });
+  }, 1000);
+}
+
 $('auth-mode-register').onclick = () => setAuthMode('register');
 $('auth-mode-login').onclick = () => setAuthMode('login');
 $('otp-back').onclick = () => {
+  stopOtpCooldown();
   $('citizen-otp-form').hidden = true;
   $('citizen-auth-form').hidden = false;
   $('pilot-otp-banner').hidden = true;
   feedback('auth-feedback');
+};
+
+$('otp-resend').onclick = async () => {
+  if (!pendingOtpPhone) return;
+  const btn = $('otp-resend');
+  btn.disabled = true;
+  feedback('auth-feedback');
+  try {
+    const res = await api('auth/resend-otp', 'POST', { phone: pendingOtpPhone });
+    if (res.devOtpCode) {
+      $('pilot-otp-banner').textContent = t('otpDevBanner', { code: res.devOtpCode });
+      $('otp-code').value = res.devOtpCode;
+    } else {
+      $('pilot-otp-banner').textContent = t('otpResentMsg', { phone: res.maskedPhone || res.phone });
+    }
+    $('pilot-otp-banner').hidden = false;
+    startOtpCooldown(res.cooldownSeconds || 60);
+  } catch (err) {
+    feedback('auth-feedback', err.message, true);
+    btn.disabled = false;
+  }
 };
 
 $('citizen-auth-form').addEventListener('submit', async e => {
@@ -320,6 +370,7 @@ $('citizen-auth-form').addEventListener('submit', async e => {
         $('pilot-otp-banner').textContent = t('otpSentTo', { phone: res.maskedPhone || res.phone });
       }
       $('pilot-otp-banner').hidden = false;
+      startOtpCooldown(60);
       $('otp-code').focus();
     } else {
       const res = await api('auth/login', 'POST', {
@@ -347,6 +398,7 @@ $('citizen-otp-form').addEventListener('submit', async e => {
       code: $('otp-code').value,
     });
     setCitizen(res.citizen);
+    stopOtpCooldown();
     $('citizen-auth-form').reset();
     $('citizen-otp-form').reset();
     $('citizen-otp-form').hidden = true;
@@ -421,20 +473,11 @@ const residentMap = cityMap($('resident-map'), point => {
 function applyMapGeofences(mapInstance) {
   const polys = [];
   const guliston = config.regions?.find(r => r.id === 'guliston');
-  const sirdaryo = config.regions?.find(r => r.id === 'sirdaryo');
-  if (sirdaryo?.polygon?.length) {
-    polys.push({ polygon: sirdaryo.polygon, stroke: 'rgba(29, 111, 165, 0.5)', fill: 'rgba(29, 111, 165, 0.03)', dashed: true, lineWidth: 1.5 });
-  }
   if (guliston?.polygon?.length) {
     polys.push({ polygon: guliston.polygon, stroke: 'rgba(20, 90, 64, 0.72)', fill: 'rgba(20, 90, 64, 0.06)', dashed: false, lineWidth: 2 });
   }
   mapInstance.setGeofences(polys);
 }
-
-$('region-focus').addEventListener('change', () => {
-  const region = config.regions?.find(r => r.id === $('region-focus').value);
-  if (region) residentMap.setRegion(region);
-});
 
 function cancelLocationRequest() {
   locationRequest++;
@@ -947,26 +990,12 @@ async function loadCleanSpot() {
   }
 }
 
-// Open Data & Micro -> Macro Roadmap View
+// Open Data View (Guliston)
 async function loadOpenData() {
   const kpisHost = $('opendata-kpis');
-  const roadmapHost = $('opendata-roadmap');
+  const domainsHost = $('opendata-domains');
   const apiListHost = $('opendata-api-list');
   const preview = $('opendata-preview');
-
-  roadmapHost.replaceChildren(
-    ...[
-      ['1. Mikro (Hozir faol)', 'Guliston shahri · Chiqindi, yo‘l chetlari, ko‘cha chiroqlari · ResNet-50 + Geofencing'],
-      ['2. Mezo (Kengaytirilgan)', 'Sirdaryo viloyati tumanlari · Viloyat boshqarmasi va marshrut optimizatsiyasi'],
-      ['3. Makro (Respublika miqyosi)', 'O‘zbekiston Respublikasi · 14 hudud + Open311 standart integratsiyasi'],
-    ].map(([title, desc]) => {
-      const card = element('div', '', 'roadmap-card');
-      const inner = element('div');
-      inner.append(element('strong', title), element('p', desc, 'muted'));
-      card.append(inner);
-      return card;
-    })
-  );
 
   const endpoints = [
     ['Open311 Services Catalog', '/api/open/v1/services'],
@@ -1011,6 +1040,15 @@ async function loadOpenData() {
         return card;
       })
     );
+    const domainCounts = Object.fromEntries((stats.byDomain || []).map(d => [d.domain, d.count]));
+    const domainsList = config.domains?.length ? config.domains : FALLBACK_DOMAINS;
+    domainsHost.replaceChildren(...domainsList.map(d => {
+      const row = element('div', '', 'roadmap-card');
+      const left = element('div');
+      left.append(element('strong', t('domain_' + d.id)), element('p', `SLA: ${d.slaHours || 24} h`, 'muted'));
+      row.append(left, element('span', String(domainCounts[d.id] ?? 0), 'ecoball-chip'));
+      return row;
+    }));
   } catch {}
 }
 
@@ -1201,6 +1239,12 @@ function reportCard(report) {
       aiBox.append(chips);
     }
     content.append(aiBox);
+  } else if (report.ai_status === 'pending') {
+    content.append(element('p', t('aiStatusPending'), 'muted'));
+  } else if (report.ai_status === 'failed') {
+    const errBox = element('div', '', 'ai-box is-failed');
+    errBox.append(element('strong', t('aiStatusFailed')), element('span', report.ai_error || '', 'muted'));
+    content.append(errBox);
   }
 
   if (report.status === 'resolved') {
@@ -1265,8 +1309,8 @@ function reportCard(report) {
     });
     form.addEventListener('submit', event => { event.preventDefault(); void update('reviewed'); });
 
-    if (config.aiEnabled && report.consent && report.status === 'new' && !report.ai_type) {
-      const analyze = element('button', 'ResNet-50 / AI tahlili', 'secondary');
+    if (config.aiEnabled && report.consent && report.status === 'new' && (!report.ai_type || report.ai_status === 'failed')) {
+      const analyze = element('button', report.ai_status === 'failed' ? t('aiRetryBtn') : 'ResNet-50 / AI tahlili', 'secondary');
       analyze.addEventListener('click', () => change(path + '/analysis', 'POST'));
       actions.append(analyze);
     }
@@ -1454,9 +1498,9 @@ $('check-services').onclick = async () => {
   check.disabled = true;
   $('service-status').textContent = '…';
   try {
-    const { gemini, resnet50, routing } = await api('services');
+    const { gemini, resnet50, sms, routing } = await api('services');
     const labels = { ok: 'ok', unconfigured: 'off', unavailable: 'down', rejected: '403' };
-    $('service-status').textContent = `ResNet-50: ${labels[resnet50]} · Gemini: ${labels[gemini]} · OSRM: ${labels[routing]}`;
+    $('service-status').textContent = `ResNet-50: ${labels[resnet50]} · Gemini: ${labels[gemini]} · SMS: ${labels[sms]} · OSRM: ${labels[routing]}`;
   } catch (err) {
     $('service-status').textContent = err.message;
   } finally {

@@ -1,7 +1,7 @@
 import { initOperations, decorate, normalizeReport, operations, meters } from './operations.mjs';
 import { DOMAINS, ALL_TYPES, SIZES, STATUSES, SEVERITY_LEVELS, isValidDomain, normalizeDomainAndType, getOpen311Services, publicDomains } from './lib/taxonomy.mjs';
 import { evaluateGeofence, extractJpegExifGps, publicRegions } from './lib/geofence.mjs';
-import { analyzeCivicPhoto, computeSeverity, inspectPhotoBuffer } from './lib/ai.mjs';
+import { analyzeCivicPhoto, computeSeverity, inspectPhotoBuffer, createAiCache } from './lib/ai.mjs';
 import { initAuth, getCitizenFromRequest, handleAuthRoutes } from './lib/auth.mjs';
 import { createSmsSender, createOtpLimiter } from './lib/sms.mjs';
 import { initCleanSpot, POINT_EVENTS, awardPoints, getCitizenCleanSpotProfile, redeemReward, getLeaderboard } from './lib/cleanspot.mjs';
@@ -109,7 +109,7 @@ const digest = value => createHash('sha256').update(value).digest();
 const reportColumns = [
   'id', 'address', 'note', 'lat', 'lng', 'domain', 'type', 'size', 'status', 'reports',
   'created', 'updated', 'version', 'ai_provider', 'ai_domain', 'ai_type', 'ai_size',
-  'ai_valid', 'ai_confidence', 'ai_validation_note', 'ai_labels',
+  'ai_valid', 'ai_confidence', 'ai_validation_note', 'ai_labels', 'ai_status', 'ai_error',
   'consent', 'reported_type', 'region_id', 'geofence_status', 'citizen_id',
   'severity_score', 'severity_level', 'exif_lat', 'exif_lng', 'exif_distance_m',
 ];
@@ -121,12 +121,14 @@ export function createApp({
   password,
   visionKey = '',
   model = 'gemini-3.5-flash-lite',
+  fallbackModel = 'gemini-3.5-flash',
   resnetEndpoint = '',
   hfToken = '',
-  serviceScope = 'region',
+  serviceScope = 'city',
   smsSender = null,
   devOtp = false,
   autoAnalyze = true,
+  retryDelayMs = 350,
   secureCookies = false,
   trustFlyProxy = false,
   visionFetch = fetch,
@@ -175,6 +177,8 @@ export function createApp({
       ['ai_confidence', 'REAL'],
       ['ai_validation_note', 'TEXT'],
       ['ai_labels', 'TEXT'],
+      ['ai_status', "TEXT NOT NULL DEFAULT 'idle'"],
+      ['ai_error', 'TEXT'],
       ['exif_lat', 'REAL'],
       ['exif_lng', 'REAL'],
       ['exif_distance_m', 'REAL'],
@@ -322,7 +326,8 @@ export function createApp({
     res.end(JSON.stringify(data));
   };
 
-  const aiConfig = { visionKey, model, resnetEndpoint, hfToken, visionFetch, resnetFetch, RequestError };
+  const aiCache = createAiCache();
+  const aiConfig = { visionKey, model, fallbackModel, resnetEndpoint, hfToken, visionFetch, resnetFetch, RequestError, cache: aiCache, retryDelayMs };
   const hasAi = Boolean(visionKey || resnetEndpoint || hfToken);
   const otpLimiter = createOtpLimiter();
 
@@ -332,19 +337,25 @@ export function createApp({
     if (!autoAnalyze || !hasAi || analyzeInProgress.has(id)) return;
     analyzeInProgress.add(id);
     try {
-      const row = db.prepare('SELECT photo, mime, domain, reports, created, consent, ai_type, status FROM reports WHERE id = ?').get(id);
+      const row = db.prepare('SELECT photo, mime, hash, domain, reports, created, consent, ai_type, status FROM reports WHERE id = ?').get(id);
       if (!row || row.consent !== 2 || row.ai_type || row.status !== 'new') return;
+      db.prepare("UPDATE reports SET ai_status = 'pending', ai_error = NULL WHERE id = ? AND status = 'new'").run(id);
       const ageHours = Math.max(0, (Date.now() - Date.parse(row.created)) / 3_600_000);
-      const a = await analyzeCivicPhoto({ photo: row.photo, mime: row.mime }, { domain: row.domain, reportsCount: row.reports, ageHours }, aiConfig);
+      const a = await analyzeCivicPhoto({ photo: row.photo, mime: row.mime, hash: row.hash }, { domain: row.domain, reportsCount: row.reports, ageHours }, aiConfig);
       if (!a) return;
       db.prepare(`UPDATE reports SET ai_provider = ?, ai_domain = ?, ai_type = ?, ai_size = ?, ai_valid = ?,
-        ai_confidence = ?, ai_validation_note = ?, ai_labels = ?, severity_score = ?, severity_level = ?
+        ai_confidence = ?, ai_validation_note = ?, ai_labels = ?, ai_status = 'done', ai_error = NULL,
+        severity_score = ?, severity_level = ?
         WHERE id = ? AND ai_type IS NULL AND status = 'new'`).run(
         a.provider, a.domain, a.type, a.size, Number(Boolean(a.is_valid_issue)), a.confidence,
         a.validation_reason, JSON.stringify(a.labels), a.severity_score, a.severity_level, id
       );
     } catch (error) {
       console.error('Auto AI analysis failed for', id, error.message);
+      try {
+        db.prepare("UPDATE reports SET ai_status = 'failed', ai_error = ? WHERE id = ? AND status = 'new'")
+          .run(String(error.message || 'AI error').slice(0, 200), id);
+      } catch {}
     } finally {
       analyzeInProgress.delete(id);
     }
@@ -386,7 +397,7 @@ export function createApp({
           serviceScope,
           smsEnabled: Boolean(smsSender),
           devOtp: Boolean(devOtp && !smsSender),
-          regions: publicRegions(),
+          regions: publicRegions(serviceScope),
           domains: publicDomains(),
         });
       }
@@ -870,12 +881,13 @@ export function createApp({
           return 'unconfigured';
         };
 
-        const [gemini, resnet50, routing] = await Promise.all([
+        const [gemini, resnet50, sms, routing] = await Promise.all([
           visionKey ? check('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model), { headers: { 'x-goog-api-key': visionKey } }) : 'unconfigured',
           checkResnet(),
+          smsSender?.checkHealth ? smsSender.checkHealth() : (smsSender ? 'ok' : 'unconfigured'),
           check('https://router.project-osrm.org/route/v1/driving/68.78,40.49;68.79,40.50?overview=false'),
         ]);
-        return send(res, 200, { gemini, resnet50, routing });
+        return send(res, 200, { gemini, resnet50, sms, routing });
       }
 
       if (path.startsWith('/api/jobs/') || path === '/api/pilots') {
@@ -970,22 +982,23 @@ export function createApp({
 
       if (method === 'POST' && action === 'analysis') {
         if (!hasAi || report.consent !== 2) throw new RequestError(409, msg(lang, 'aiUnconfigured'));
-        if (report.status !== 'new' || report.ai_type || analyzeInProgress.has(id)) {
+        if (report.status !== 'new' || (report.ai_type && report.ai_status !== 'failed') || analyzeInProgress.has(id)) {
           throw new RequestError(409, 'Murojaatni hozir AI orqali tahlil qilib bo‘lmaydi.');
         }
         analyzeInProgress.add(id);
         try {
-          const photo = db.prepare('SELECT photo, mime FROM reports WHERE id = ?').get(id);
+          const photo = db.prepare('SELECT photo, mime, hash FROM reports WHERE id = ?').get(id);
           const ageHours = Math.max(0, (Date.now() - Date.parse(report.created)) / 3_600_000);
           const assessment = await analyzeCivicPhoto(photo, {
             domain: report.domain,
             reportsCount: report.reports,
             ageHours,
-          }, aiConfig);
+          }, { ...aiConfig, bypassCache: true });
           const result = db.prepare(`
             UPDATE reports
             SET ai_provider = ?, ai_domain = ?, ai_type = ?, ai_size = ?,
                 ai_valid = ?, ai_confidence = ?, ai_validation_note = ?, ai_labels = ?,
+                ai_status = 'done', ai_error = NULL,
                 severity_score = ?, severity_level = ?,
                 version = version + 1
             WHERE id = ? AND version = ?
@@ -1006,6 +1019,10 @@ export function createApp({
           if (!result.changes) throw new RequestError(409, 'Murojaat yangilandi. Ro‘yxatni qayta yuklang.');
           return send(res, 200, decorate(db, getReport.get(id)));
         } catch (error) {
+          if (!(error instanceof RequestError)) {
+            db.prepare("UPDATE reports SET ai_status = 'failed', ai_error = ? WHERE id = ?")
+              .run(String(error.message || 'AI error').slice(0, 200), id);
+          }
           if (error instanceof RequestError) throw error;
           throw new RequestError(502, msg(lang, 'aiUnavailable'));
         } finally {
@@ -1112,7 +1129,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     resnetEndpoint: process.env.RESNET50_ENDPOINT || '',
     hfToken: process.env.HF_API_TOKEN || '',
-    serviceScope: process.env.TOZAPULSE_SCOPE || 'region',
+    serviceScope: process.env.TOZAPULSE_SCOPE || 'city',
     smsSender: createSmsSender(process.env),
     devOtp: process.env.TOZAPULSE_DEV_OTP === '1',
     secureCookies: process.env.SECURE_COOKIES === '1',
