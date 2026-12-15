@@ -281,6 +281,7 @@ export function createApp({
 
   const analyzeInProgress = new Set();
   const loginAttempts = new Map();
+  const adminLoginAttempts = new Map();
   const residentAttempts = new Map();
   let residentWindow = 0;
   let residentTotal = 0;
@@ -315,10 +316,13 @@ export function createApp({
   const loginWindowMs = 60_000;
   let nextAttemptPrune = 0;
   function pruneLoginAttempts(now) {
-    if (now < nextAttemptPrune && loginAttempts.size < 1000) return;
+    if (now < nextAttemptPrune && loginAttempts.size < 1000 && adminLoginAttempts.size < 1000) return;
     nextAttemptPrune = now + loginWindowMs;
     for (const [ip, entry] of loginAttempts) {
       if (entry.resetAt <= now) loginAttempts.delete(ip);
+    }
+    for (const [ip, entry] of adminLoginAttempts) {
+      if (entry.resetAt <= now) adminLoginAttempts.delete(ip);
     }
     try { db.prepare('DELETE FROM operator_sessions WHERE expires_at <= ?').run(now); } catch {}
   }
@@ -821,8 +825,8 @@ export function createApp({
         });
       }
 
-      // Operator Authentication & Registration (no SMS required)
-      if (path === '/api/operators/register' || path === '/api/session') {
+      // Operator Authentication, Registration & Self-Service Status (no SMS required)
+      if (path === '/api/operators/register' || path === '/api/operators/status' || path === '/api/session') {
         return await handleOperatorSessionRoutes({
           db,
           path,
@@ -836,6 +840,7 @@ export function createApp({
           secureCookies,
           masterPassword: password,
           loginAttempts,
+          adminLoginAttempts,
           loginLimit,
           loginWindowMs,
           ip: clientIp(req) || 'unknown',
@@ -858,6 +863,8 @@ export function createApp({
           send,
           RequestError,
           lang,
+          emailSender,
+          appUrl: process.env.PUBLIC_URL || 'https://tozapulse.fly.dev/',
         });
       }
 

@@ -987,3 +987,85 @@ test('Stage 4 Operator RBAC: register without SMS, pending block, Super Admin ap
   assert.equal((await app.request('/api/session', 'POST', { email: 'sardor.op@guliston.uz', password: 'op-password-123' })).status, 401);
   assert.equal((await app.request('/api/session', 'POST', { email: 'sardor.op@guliston.uz', password: 'new-strong-password-99' })).status, 200);
 });
+
+test('Stage 4 Admin confidentiality, decision emails, status checker, direct create, and brute-force lockout', async t => {
+  const sentEmails = [];
+  const emailSender = async () => {};
+  emailSender.providerName = 'mock';
+  emailSender.sendMail = async mail => {
+    sentEmails.push(mail);
+    return { channel: 'email', provider: 'mock' };
+  };
+
+  const app = await start(':memory:', { trustFlyProxy: true, emailSender });
+  t.after(() => app.close());
+
+  // 1. Unknown email on /api/operators/status
+  const missingStatus = await app.request('/api/operators/status', 'POST', { email: 'nobody@guliston.uz' });
+  assert.equal(missingStatus.status, 200);
+  assert.deepEqual(await missingStatus.json(), { found: false, status: 'not_found' });
+
+  // 2. Register operator -> check pending status + zero approvedBy leak
+  const reg = await app.request('/api/operators/register', 'POST', {
+    fullName: 'Madina Oper',
+    email: 'madina.op@guliston.uz',
+    organization: 'Guliston Eko',
+    password: 'op-password-123',
+  }, undefined, { 'Fly-Client-IP': '198.51.100.20' });
+  assert.equal(reg.status, 201);
+  const regBody = await reg.json();
+  assert.equal('approvedBy' in regBody.operator, false);
+
+  const pendingCheck = await app.request('/api/operators/status', 'POST', { email: 'madina.op@guliston.uz' });
+  assert.equal(pendingCheck.status, 200);
+  const pJson = await pendingCheck.json();
+  assert.equal(pJson.found, true);
+  assert.equal(pJson.status, 'pending');
+  assert.equal('approvedBy' in pJson, false);
+
+  // 3. Stricter admin brute-force lockout: 5 failures from one IP -> 6th returns 429
+  for (let i = 0; i < 5; i++) {
+    const failRes = await app.request('/api/session', 'POST', { adminMode: true, password: 'wrong-password-' + i }, undefined, { 'Fly-Client-IP': '203.0.113.9' });
+    assert.equal(failRes.status, 401);
+  }
+  const lockedOut = await app.request('/api/session', 'POST', { adminMode: true, password }, undefined, { 'Fly-Client-IP': '203.0.113.9' });
+  assert.equal(lockedOut.status, 429);
+
+  // 4. Clean IP logs in as moderator; response never reveals an admin email
+  const modLogin = await app.request('/api/session', 'POST', { adminMode: true, password }, undefined, { 'Fly-Client-IP': '203.0.113.10' });
+  assert.equal(modLogin.status, 200);
+  const modBody = await modLogin.json();
+  assert.equal(modBody.operator.role, 'super_admin');
+  assert.equal(modBody.operator.email, null);
+  const modCookie = modLogin.headers.get('set-cookie').split(';')[0];
+
+  // 5. Approve sends decision email with zero admin identity
+  const appRes = await app.request(`/api/operators/${regBody.operator.id}/approve`, 'POST', {}, modCookie);
+  assert.equal(appRes.status, 200);
+  const appJson = await appRes.json();
+  assert.equal(appJson.emailNotified, true);
+  assert.equal(sentEmails.length, 1);
+  assert.equal(sentEmails[0].to, 'madina.op@guliston.uz');
+  assert.equal(sentEmails[0].text.includes('super_admin'), false);
+
+  const activeCheck = await (await app.request('/api/operators/status', 'POST', { email: 'madina.op@guliston.uz' })).json();
+  assert.equal(activeCheck.status, 'active');
+
+  // 6. Moderator creates an immediately active operator in 1 step
+  const directCreate = await app.request('/api/operators/create', 'POST', {
+    fullName: 'Farruh Oper',
+    email: 'farruh.op@guliston.uz',
+    organization: 'Guliston Yo‘llari',
+    position: 'Inspektor',
+    password: 'op-password-456',
+  }, modCookie);
+  assert.equal(directCreate.status, 201);
+  const createdJson = await directCreate.json();
+  assert.equal(createdJson.operator.status, 'active');
+  assert.equal(createdJson.emailNotified, true);
+  assert.equal(sentEmails.length, 2);
+
+  // 7. Direct-created operator can sign in immediately
+  const directLogin = await app.request('/api/session', 'POST', { email: 'farruh.op@guliston.uz', password: 'op-password-456' });
+  assert.equal(directLogin.status, 200);
+});

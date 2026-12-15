@@ -262,7 +262,9 @@ export function operations({
           );
           db.prepare("UPDATE reports SET status = 'proof_submitted' WHERE id = ?").run(id);
         } else {
-          const verifierLabel = actor?.fullName || 'operator';
+          const verifierLabel = actor?.role === 'super_admin'
+            ? 'Tizim moderatsiyasi'
+            : (actor?.fullName || 'operator');
           db.prepare(`
             UPDATE jobs SET
               proof = ?, mime = ?, closed = ?, proof_hash = ?, proof_submitted_at = ?,
@@ -297,7 +299,9 @@ export function operations({
         if (current.status !== 'proof_submitted') fail(msg(lang, 'proofNotSubmitted'));
         const approve = Boolean(d.approve);
         if (approve) {
-          const verifierLabel = actor?.fullName || 'operator';
+          const verifierLabel = actor?.role === 'super_admin'
+            ? 'Tizim moderatsiyasi'
+            : (actor?.fullName || 'operator');
           db.prepare("UPDATE jobs SET closed = ?, proof_verified_by = ?, proof_rejection_reason = NULL WHERE id = ?")
             .run(now, verifierLabel, id);
           db.prepare("UPDATE reports SET status = 'resolved' WHERE id = ?").run(id);

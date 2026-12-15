@@ -40,8 +40,10 @@ let pendingOtpEmail = '';
 let googleInitialized = false;
 let currentOperator = null;
 let opAuthMode = 'login';
+let opStatusFilter = null;
 let adminOperators = [];
 let auditEntries = [];
+let lastAdminSummary = null;
 let activeTab = 'resident';
 
 let location = null;
@@ -1175,17 +1177,27 @@ function focusReportOnMap(reportId, scrollMap = true) {
   if (scrollMap) $('operator-map').scrollIntoView({ block: 'center' });
 }
 
+const isConfidentialAdminHash = () => /^#(?:admin|boshqaruv)$/iu.test(window.location.hash);
+
+function syncOperatorAuthView() {
+  const showAdminLogin = !currentOperator && isConfidentialAdminHash();
+  $('operator-auth-panel').hidden = Boolean(currentOperator) || showAdminLogin;
+  $('super-admin-auth-panel').hidden = Boolean(currentOperator) || !showAdminLogin;
+  if (showAdminLogin) $('admin-password')?.focus();
+}
+
 function setSession(authenticated, operator = null) {
   currentOperator = authenticated ? operator : null;
   const isSuper = Boolean(authenticated && operator?.role === 'super_admin');
   $('workspace').hidden = !authenticated;
-  $('operator-auth-panel').hidden = authenticated;
+  syncOperatorAuthView();
   $('nav-admin-operators').hidden = !isSuper;
   $('admin-operators').hidden = !isSuper;
+  $('pending-ops-banner').hidden = true;
   const pill = $('operator-identity-pill');
   if (authenticated && operator) {
     pill.textContent = operator.role === 'super_admin'
-      ? `${operator.fullName} · Super Admin`
+      ? operator.fullName
       : `${operator.fullName} · ${operator.organization}`;
     pill.hidden = false;
   } else {
@@ -1196,6 +1208,8 @@ function setSession(authenticated, operator = null) {
     reports = [];
     adminOperators = [];
     auditEntries = [];
+    lastAdminSummary = null;
+    opStatusFilter = null;
     selectedReportId = null;
     operatorMap.show([]);
     logistics.clear();
@@ -1203,6 +1217,7 @@ function setSession(authenticated, operator = null) {
     $('stats').replaceChildren();
     $('queue-count').textContent = '';
     $('operators-list').replaceChildren();
+    $('operator-status-tabs').replaceChildren();
     $('audit-log-list').replaceChildren();
     $('operator-admin-stats').replaceChildren();
   }
@@ -1210,12 +1225,61 @@ function setSession(authenticated, operator = null) {
 
 function setOpAuthMode(mode) {
   opAuthMode = mode;
-  const isLogin = mode === 'login';
-  $('op-mode-login').classList.toggle('is-active', isLogin);
-  $('op-mode-register').classList.toggle('is-active', !isLogin);
-  $('login-form').hidden = !isLogin;
-  $('operator-register-form').hidden = isLogin;
+  $('op-mode-login').classList.toggle('is-active', mode === 'login');
+  $('op-mode-register').classList.toggle('is-active', mode === 'register');
+  $('op-mode-status').classList.toggle('is-active', mode === 'status');
+  $('login-form').hidden = mode !== 'login';
+  $('operator-register-form').hidden = mode !== 'register';
+  $('operator-status-form').hidden = mode !== 'status';
   feedback('operator-feedback');
+}
+
+function renderStatusCard(email, res) {
+  const box = $('op-status-result');
+  box.hidden = false;
+  if (!res?.found || res.status === 'not_found') {
+    box.replaceChildren(element('p', t('opStatusNotFound'), 'muted'));
+    return;
+  }
+
+  const isActive = res.status === 'active';
+  const isPending = res.status === 'pending';
+  const isDeclined = res.status === 'rejected' || res.status === 'suspended';
+
+  const steps = element('div', '', 'op-steps-bar');
+  const s1 = element('span', t('opStep1'), 'op-step-pill is-done');
+  const s2 = element(
+    'span',
+    t('opStep2'),
+    'op-step-pill ' + (isActive ? 'is-done' : isPending ? 'is-active' : 'is-error')
+  );
+  const s3 = element(
+    'span',
+    t('opStep3'),
+    'op-step-pill ' + (isActive ? 'is-done' : isDeclined ? 'is-error' : '')
+  );
+  steps.append(s1, s2, s3);
+
+  const head = element('div', '', 'operator-card-head');
+  head.append(
+    element('strong', res.organization ? `${email} · ${res.organization}` : email),
+    element('span', t('opStatus_' + res.status), 'status-pill op-status-' + res.status)
+  );
+
+  box.replaceChildren(steps, head);
+  if (res.rejectionReason) {
+    box.append(element('p', 'Sabab: ' + res.rejectionReason, 'feedback error'));
+  }
+  if (isActive) {
+    const goLogin = element('button', t('opGoToLoginBtn'), 'primary small-btn');
+    goLogin.type = 'button';
+    goLogin.onclick = () => {
+      $('op-email').value = email;
+      setOpAuthMode('login');
+      $('password').focus();
+    };
+    box.append(goLogin);
+  }
 }
 
 function renderAuditLog() {
@@ -1238,14 +1302,28 @@ function renderAuditLog() {
 }
 
 function renderAdminOperators(summary = null) {
-  const statsBox = $('operator-admin-stats');
-  const effectiveSummary = summary || {
+  const effectiveSummary = summary || lastAdminSummary || {
     total: adminOperators.length,
     pending: adminOperators.filter(o => o.status === 'pending').length,
     active: adminOperators.filter(o => o.status === 'active').length,
     suspended: adminOperators.filter(o => o.status === 'suspended').length,
     rejected: adminOperators.filter(o => o.status === 'rejected').length,
   };
+  lastAdminSummary = effectiveSummary;
+
+  if (opStatusFilter === null) {
+    opStatusFilter = effectiveSummary.pending > 0 ? 'pending' : 'all';
+  }
+
+  const banner = $('pending-ops-banner');
+  if (effectiveSummary.pending > 0 && currentOperator?.role === 'super_admin') {
+    $('pending-ops-text').textContent = t('pendingOpsMsg', { n: effectiveSummary.pending });
+    banner.hidden = false;
+  } else {
+    banner.hidden = true;
+  }
+
+  const statsBox = $('operator-admin-stats');
   statsBox.replaceChildren(
     ...[
       [t('opStatTotal'), effectiveSummary.total],
@@ -1260,22 +1338,45 @@ function renderAdminOperators(summary = null) {
     })
   );
 
+  const tabsBox = $('operator-status-tabs');
+  tabsBox.replaceChildren(
+    ...[
+      ['pending', `${t('opStatPending')} (${effectiveSummary.pending})`],
+      ['active', `${t('opStatActive')} (${effectiveSummary.active})`],
+      ['suspended', `${t('opStatSuspended')} (${effectiveSummary.suspended})`],
+      ['rejected', `${t('opStatRejected')} (${effectiveSummary.rejected})`],
+      ['all', `${t('opFilterAll')} (${effectiveSummary.total})`],
+    ].map(([key, label]) => {
+      const btn = element('button', label, 'secondary small-btn' + (opStatusFilter === key ? ' is-active' : ''));
+      btn.type = 'button';
+      btn.onclick = () => {
+        opStatusFilter = key;
+        renderAdminOperators(effectiveSummary);
+      };
+      return btn;
+    })
+  );
+
   const filterSelect = $('audit-operator-filter');
   const prevFilter = filterSelect.value || '';
   filterSelect.replaceChildren(
     new Option(t('auditAllOperators'), ''),
-    new Option('Bosh Administrator (Super Admin)', 'super_admin'),
+    new Option('Tizim Moderatori', 'super_admin'),
     ...adminOperators.map(op => new Option(`${op.fullName} (${op.email})`, op.id))
   );
   if ([...filterSelect.options].some(o => o.value === prevFilter)) filterSelect.value = prevFilter;
 
+  const visibleOps = opStatusFilter === 'all'
+    ? adminOperators
+    : adminOperators.filter(op => op.status === opStatusFilter);
+
   const list = $('operators-list');
-  if (!adminOperators.length) {
+  if (!visibleOps.length) {
     list.replaceChildren(element('p', t('opEmptyList'), 'muted'));
     return;
   }
 
-  list.replaceChildren(...adminOperators.map(op => {
+  list.replaceChildren(...visibleOps.map(op => {
     const card = element('article', '', 'operator-card');
     card.dataset.operatorId = op.id;
 
@@ -1310,22 +1411,20 @@ function renderAdminOperators(summary = null) {
       card.append(element('p', 'Sabab: ' + op.rejectionReason, 'feedback error'));
     }
 
-    const controls = element('div', '', 'operator-card-controls');
-    const reasonInput = element('input');
-    reasonInput.type = 'text';
-    reasonInput.placeholder = t('opReasonPlaceholder');
-    const pwInput = element('input');
-    pwInput.type = 'password';
-    pwInput.placeholder = t('opNewPwPlaceholder');
     const rowMsg = element('span', '', 'feedback');
-
-    const runOpAction = async (path, body = {}) => {
-      const btns = [...controls.querySelectorAll('button')];
+    const runOpAction = async (path, body = {}, container = card, successNote = '') => {
+      const btns = [...container.querySelectorAll('button')];
       btns.forEach(b => { b.disabled = true; });
       rowMsg.textContent = '…';
       rowMsg.classList.remove('error');
       try {
-        await api(`operators/${op.id}/${path}`, 'POST', body);
+        const res = await api(`operators/${op.id}/${path}`, 'POST', body);
+        if (successNote) {
+          feedback('operator-feedback', successNote + (res.emailNotified ? t('opEmailSentSuffix') : ''));
+        }
+        if (path === 'approve' && op.status === 'pending' && effectiveSummary.pending <= 1) {
+          opStatusFilter = 'all';
+        }
         await loadAdminOperators();
       } catch (err) {
         rowMsg.textContent = err.message;
@@ -1335,34 +1434,52 @@ function renderAdminOperators(summary = null) {
     };
 
     if (op.status === 'pending') {
-      const approveBtn = element('button', t('opApproveBtn'), 'primary small-btn');
+      const controls = element('div', '', 'operator-card-controls');
+      const reasonInput = element('input');
+      reasonInput.type = 'text';
+      reasonInput.placeholder = t('opReasonPlaceholder');
+      const approveBtn = element('button', '✓ ' + t('opApproveBtn'), 'primary small-btn');
       approveBtn.type = 'button';
-      approveBtn.onclick = () => runOpAction('approve');
-      const rejectBtn = element('button', t('opRejectBtn'), 'secondary small-btn');
+      approveBtn.onclick = () => runOpAction('approve', {}, controls, t('opApprovedNotify'));
+      const rejectBtn = element('button', '✕ ' + t('opRejectBtn'), 'secondary small-btn');
       rejectBtn.type = 'button';
-      rejectBtn.onclick = () => runOpAction('reject', { reason: reasonInput.value });
+      rejectBtn.onclick = () => runOpAction('reject', { reason: reasonInput.value }, controls);
       controls.append(reasonInput, approveBtn, rejectBtn);
-    } else if (op.status === 'active') {
-      const suspendBtn = element('button', t('opSuspendBtn'), 'secondary small-btn');
-      suspendBtn.type = 'button';
-      suspendBtn.onclick = () => runOpAction('suspend', { reason: reasonInput.value });
-      const revokeBtn = element('button', t('opRevokeBtn'), 'secondary small-btn');
-      revokeBtn.type = 'button';
-      revokeBtn.onclick = () => runOpAction('revoke-sessions');
-      const resetBtn = element('button', t('opResetPwBtn'), 'secondary small-btn');
-      resetBtn.type = 'button';
-      resetBtn.onclick = () => runOpAction('reset-password', { newPassword: pwInput.value });
-      controls.append(reasonInput, pwInput, suspendBtn, revokeBtn, resetBtn);
+      card.append(controls, rowMsg);
     } else {
-      const activateBtn = element('button', t('opActivateBtn'), 'primary small-btn');
-      activateBtn.type = 'button';
-      activateBtn.onclick = () => runOpAction('approve');
-      const resetBtn = element('button', t('opResetPwBtn'), 'secondary small-btn');
-      resetBtn.type = 'button';
-      resetBtn.onclick = () => runOpAction('reset-password', { newPassword: pwInput.value });
-      controls.append(pwInput, activateBtn, resetBtn);
+      const more = element('details', '', 'op-more-actions');
+      more.append(element('summary', t('opMoreActions')));
+      const controls = element('div', '', 'operator-card-controls');
+      const reasonInput = element('input');
+      reasonInput.type = 'text';
+      reasonInput.placeholder = t('opReasonPlaceholder');
+      const pwInput = element('input');
+      pwInput.type = 'password';
+      pwInput.placeholder = t('opNewPwPlaceholder');
+
+      if (op.status === 'active') {
+        const suspendBtn = element('button', t('opSuspendBtn'), 'secondary small-btn');
+        suspendBtn.type = 'button';
+        suspendBtn.onclick = () => runOpAction('suspend', { reason: reasonInput.value }, controls);
+        const revokeBtn = element('button', t('opRevokeBtn'), 'secondary small-btn');
+        revokeBtn.type = 'button';
+        revokeBtn.onclick = () => runOpAction('revoke-sessions', {}, controls);
+        const resetBtn = element('button', t('opResetPwBtn'), 'secondary small-btn');
+        resetBtn.type = 'button';
+        resetBtn.onclick = () => runOpAction('reset-password', { newPassword: pwInput.value }, controls);
+        controls.append(reasonInput, pwInput, suspendBtn, revokeBtn, resetBtn);
+      } else {
+        const activateBtn = element('button', t('opActivateBtn'), 'primary small-btn');
+        activateBtn.type = 'button';
+        activateBtn.onclick = () => runOpAction('approve', {}, controls, t('opApprovedNotify'));
+        const resetBtn = element('button', t('opResetPwBtn'), 'secondary small-btn');
+        resetBtn.type = 'button';
+        resetBtn.onclick = () => runOpAction('reset-password', { newPassword: pwInput.value }, controls);
+        controls.append(pwInput, activateBtn, resetBtn);
+      }
+      more.append(controls);
+      card.append(more, rowMsg);
     }
-    card.append(controls, rowMsg);
     return card;
   }));
 }
@@ -1731,8 +1848,20 @@ document.querySelector('.brand').addEventListener('click', event => {
 
 $('op-mode-login').addEventListener('click', () => setOpAuthMode('login'));
 $('op-mode-register').addEventListener('click', () => setOpAuthMode('register'));
+$('op-mode-status').addEventListener('click', () => setOpAuthMode('status'));
 $('audit-operator-filter').addEventListener('change', () => { void loadAuditLog(); });
 $('refresh-operators').addEventListener('click', () => { void loadAdminOperators(); });
+$('pending-ops-jump').addEventListener('click', () => {
+  opStatusFilter = 'pending';
+  renderAdminOperators(lastAdminSummary);
+  $('admin-operators').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+$('admin-back-btn').addEventListener('click', () => {
+  history.replaceState(null, '', window.location.pathname + window.location.search);
+  syncOperatorAuthView();
+  feedback('operator-feedback');
+});
 
 $('operator-register-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -1749,8 +1878,81 @@ $('operator-register-form').addEventListener('submit', async event => {
       password: $('op-reg-password').value,
     });
     $('operator-register-form').reset();
-    setOpAuthMode('login');
+    $('op-status-email').value = res.operator.email;
+    setOpAuthMode('status');
+    renderStatusCard(res.operator.email, {
+      found: true,
+      status: res.operator.status,
+      organization: res.operator.organization,
+    });
     feedback('operator-feedback', t('opRegisterSuccess', { email: res.operator.email }));
+  } catch (error) {
+    feedback('operator-feedback', error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('operator-status-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('operator-status-form').querySelector('button[type="submit"]');
+  button.disabled = true;
+  feedback('operator-feedback');
+  try {
+    const email = $('op-status-email').value.trim();
+    const res = await api('operators/status', 'POST', { email });
+    renderStatusCard(email, res);
+  } catch (error) {
+    feedback('operator-feedback', error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('admin-create-op-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('admin-create-op-form').querySelector('button[type="submit"]');
+  button.disabled = true;
+  feedback('operator-feedback');
+  try {
+    const res = await api('operators/create', 'POST', {
+      fullName: $('admin-new-name').value,
+      email: $('admin-new-email').value,
+      organization: $('admin-new-org').value,
+      position: $('admin-new-position').value,
+      phone: $('admin-new-phone').value,
+      password: $('admin-new-password').value,
+    });
+    $('admin-create-op-form').reset();
+    $('admin-quick-create').open = false;
+    opStatusFilter = 'active';
+    await loadAdminOperators();
+    feedback('operator-feedback', t('opCreatedNotify', { email: res.operator.email }) + (res.emailNotified ? t('opEmailSentSuffix') : ''));
+  } catch (error) {
+    feedback('operator-feedback', error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('admin-login-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('admin-login-form').querySelector('button[type="submit"]');
+  button.disabled = true;
+  feedback('operator-feedback');
+  try {
+    const res = await api('session', 'POST', {
+      adminMode: true,
+      password: $('admin-password').value,
+    });
+    $('admin-login-form').reset();
+    if (isConfidentialAdminHash()) {
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    setSession(true, res.operator || null);
+    await loadReports();
+    if (res.operator?.role === 'super_admin') await loadAdminOperators();
+    autoStartGuide('operator');
   } catch (error) {
     feedback('operator-feedback', error.message, true);
   } finally {
@@ -1987,8 +2189,26 @@ try {
 
 await crewView();
 const isCrewPage = /^#brigada=/.test(window.location.hash);
-if (isCrewPage) autoStartGuide('crew');
-else autoStartGuide('resident');
+if (isCrewPage) {
+  autoStartGuide('crew');
+} else if (isConfidentialAdminHash()) {
+  await switchTab('operator');
+} else {
+  autoStartGuide('resident');
+}
+
+window.addEventListener('hashchange', () => {
+  if (isConfidentialAdminHash()) void switchTab('operator');
+  else if (activeTab === 'operator') syncOperatorAuthView();
+});
+
+window.addEventListener('keydown', event => {
+  if (event.ctrlKey && event.shiftKey && event.code === 'KeyA' && activeTab === 'operator' && !currentOperator) {
+    event.preventDefault();
+    window.location.hash = '#admin';
+    syncOperatorAuthView();
+  }
+});
 
 $('help-btn').addEventListener('click', () => {
   if (isCrewPage) startGuide('crew');

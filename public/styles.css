@@ -1766,3 +1766,111 @@ button.stat.is-active {
     width: 100%;
   }
 }
+
+.super-admin-panel {
+  max-width: 520px;
+}
+
+.op-steps-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.op-step-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 650;
+  border: 1px solid var(--line);
+  background: #f5f9f6;
+  color: var(--muted);
+}
+
+.op-step-pill.is-active {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.op-step-pill.is-done {
+  background: var(--resolved-bg);
+  border-color: var(--resolved-border);
+  color: var(--resolved-ink);
+}
+
+.op-step-pill.is-error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+}
+
+.op-status-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #f7fbf8;
+}
+
+.pending-ops-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #78350f;
+  font-weight: 650;
+}
+
+.quick-create-box {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: #f7fbf8;
+}
+
+.quick-create-box summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--green);
+}
+
+.quick-create-box[open] form {
+  margin-top: 12px;
+}
+
+.op-status-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.op-status-tabs button.is-active {
+  background: var(--green);
+  color: #fff;
+  border-color: var(--green);
+}
+
+.op-more-actions {
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+
+.op-more-actions summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.op-more-actions[open] .operator-card-controls {
+  margin-top: 10px;
+}

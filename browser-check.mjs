@@ -205,9 +205,13 @@ try {
   await assertFitsViewport('cleanspot');
   console.log('Responsive layout (360px, 390px, 768px, 1280px across tabs) & OpenData/CleanSpot: OK');
 
-  // 6. Operator registration, Super Admin approval, AI review, Crew Proof-of-Work upload + GPS, Operator verification -> CleanSpot points!
+  // 6. Operator registration, self-service status check, confidential #admin login, 1-click approval, AI review, Crew Proof-of-Work upload + GPS, Operator verification -> CleanSpot points!
   await click('#operator-tab');
   await until(visible('#login-form'));
+  // Public operator login must require email and never show admin form by default
+  assert.equal(await evaluate(q('#super-admin-auth-panel') + '.hidden'), true);
+  assert.equal(await evaluate(q('#op-email') + '.required'), true);
+
   await click('#op-mode-register');
   await until(visible('#operator-register-form'));
   await fill('#op-reg-name', 'Dilmurod Oper');
@@ -215,23 +219,28 @@ try {
   await fill('#op-reg-org', 'Guliston obodonlashtirish');
   await fill('#op-reg-password', 'operator123');
   await click('#operator-register-form button[type="submit"]');
-  await until(visible('#login-form'));
-  await until('document.querySelector("#operator-feedback").textContent.includes("dilmurod.op@guliston.uz")');
-  console.log('Operator self-registration (no SMS, pending approval): OK');
+  await until(visible('#operator-status-form'));
+  await until(visible('#op-status-result .op-status-pending'));
+  console.log('Operator self-registration & 3-step status card (no SMS): OK');
 
-  await fill('#password', password);
-  await click('#login-form button[type="submit"]');
+  // Reveal confidential moderator login via #admin hash
+  await evaluate('window.location.hash = "#admin"');
+  await until(visible('#super-admin-auth-panel'));
+  await fill('#admin-password', password);
+  await click('#admin-login-form button[type="submit"]');
   await until(visible('.report'));
+  await until(visible('#pending-ops-banner'));
   await until(visible('#admin-operators'));
   await until(visible('.operator-card'));
-  await evaluate('[...document.querySelectorAll(".operator-card button")].find(x => x.textContent === "Tasdiqlash").click()');
+  await evaluate('[...document.querySelectorAll(".operator-card button")].find(x => x.textContent.includes("Tasdiqlash")).click()');
   await until('document.querySelector(".operator-card .op-status-active") !== null');
+  await until('document.querySelector("#pending-ops-banner").hidden === true');
   await until(visible('#guide-card'));
   assert.equal(await evaluate(q('#guide-title') + '.textContent.length > 0'), true);
   await click('#guide-close');
   assert.equal(await evaluate(visible('#operator-help')), true);
   await assertFitsViewport('operator');
-  console.log('Super Admin approval, operator onboarding guide, help card, and responsive checks: OK');
+  console.log('Confidential moderator #admin approval, pending banner, guide, and responsive checks: OK');
 
   await click('.report form button[type="submit"]');
   await until(visible('.report-actions input'));

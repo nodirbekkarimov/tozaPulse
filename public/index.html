@@ -300,13 +300,14 @@
         <div class="auth-mode-switch">
           <button type="button" id="op-mode-login" class="secondary small-btn is-active" data-i18n="authModeLogin">Kirish</button>
           <button type="button" id="op-mode-register" class="secondary small-btn" data-i18n="opModeRegister">Operator bo‘lish</button>
+          <button type="button" id="op-mode-status" class="secondary small-btn" data-i18n="opModeStatus">Ariza holati</button>
         </div>
       </div>
 
       <form id="login-form" class="report-form">
         <div class="field-stack">
-          <label for="op-email" data-i18n="opEmailLabel">Operator emaili (Bosh admin uchun bo‘sh qoldiring)</label>
-          <input id="op-email" type="text" autocomplete="username" data-i18n-placeholder="opEmailPlaceholder" placeholder="operator@tashkilot.uz (yoki bo‘sh)">
+          <label for="op-email" data-i18n="opEmailLabel">Operator emaili</label>
+          <input id="op-email" type="email" required autocomplete="username" data-i18n-placeholder="opEmailPlaceholder" placeholder="operator@tashkilot.uz">
         </div>
         <div class="field-stack">
           <label for="password" data-i18n="operatorPasswordLabel">Parol</label>
@@ -316,7 +317,12 @@
       </form>
 
       <form id="operator-register-form" class="report-form" hidden>
-        <p class="muted" data-i18n="opRegisterNote">Arizangiz Bosh Administrator tomonidan ko‘rib chiqilib tasdiqlangach kirishingiz mumkin (SMS talab qilinmaydi).</p>
+        <div class="op-steps-bar" aria-label="Tasdiqlash bosqichlari">
+          <span class="op-step-pill is-active" data-i18n="opStep1">1. Ariza yuborish</span>
+          <span class="op-step-pill" data-i18n="opStep2">2. Tizim tekshiruvi</span>
+          <span class="op-step-pill" data-i18n="opStep3">3. Kirish ochildi</span>
+        </div>
+        <p class="muted" data-i18n="opRegisterNote">Arizangiz tekshirilib tasdiqlangach email orqali xabar beriladi (SMS talab qilinmaydi).</p>
         <div class="report-identity">
           <div class="field-stack">
             <label for="op-reg-name" data-i18n="fullNameLabel">Ism va familiya</label>
@@ -349,6 +355,31 @@
         </div>
         <button class="primary" type="submit" data-i18n="opRegisterBtn">Tasdiqlash uchun ariza yuborish</button>
       </form>
+
+      <form id="operator-status-form" class="report-form" hidden>
+        <p class="muted" data-i18n="opStatusCheckHint">Arizangiz tasdiqlangan yoki yo‘qligini emailingiz orqali tekshiring.</p>
+        <div class="tracking-input-row">
+          <input id="op-status-email" type="email" required data-i18n-placeholder="emailPlaceholder" placeholder="azizbek@example.com">
+          <button type="submit" class="primary" data-i18n="opStatusCheckBtn">Holatni tekshirish</button>
+        </div>
+        <div id="op-status-result" class="op-status-card" hidden></div>
+      </form>
+    </section>
+
+    <!-- Confidential Moderator Sign-In (revealed via private #admin hash only) -->
+    <section id="super-admin-auth-panel" class="panel login super-admin-panel" hidden>
+      <div class="panel-head">
+        <h2 data-i18n="adminLoginTitle">Moderatsiya boshqaruvi</h2>
+        <button type="button" id="admin-back-btn" class="secondary small-btn" data-i18n="adminBackBtn">Operator kirishiga qaytish</button>
+      </div>
+      <p class="muted" data-i18n="adminLoginLead">Tizim moderatori sifatida operator arizalarini tasdiqlash va audit nazorati uchun maxfiy kirish.</p>
+      <form id="admin-login-form" class="report-form">
+        <div class="field-stack">
+          <label for="admin-password" data-i18n="adminPasswordLabel">Moderator paroli</label>
+          <input id="admin-password" type="password" required autocomplete="current-password">
+        </div>
+        <button class="primary" type="submit" data-i18n="operatorLoginBtn">Kirish</button>
+      </form>
     </section>
     <p id="operator-feedback" class="feedback" role="status"></p>
 
@@ -364,6 +395,11 @@
           <button id="refresh" class="secondary" type="button" data-i18n="refreshBtn">Yangilash</button>
           <button id="logout" class="secondary" type="button" data-i18n="signOut">Chiqish</button>
         </div>
+      </div>
+
+      <div id="pending-ops-banner" class="pending-ops-banner" hidden>
+        <span id="pending-ops-text"></span>
+        <button type="button" id="pending-ops-jump" class="primary small-btn" data-i18n="pendingOpsJump">Arizalarni ko‘rib chiqish</button>
       </div>
 
       <div id="stats" class="stats stats-5" aria-label="Murojaatlar soni"></div>
@@ -445,11 +481,48 @@
         <div class="panel-head">
           <div>
             <h2 data-i18n="adminOperatorsTitle">Operatorlarni tasdiqlash va nazorat</h2>
-            <p class="muted" data-i18n="adminOperatorsLead">Yangi operator arizalarini tasdiqlang, faollik va KPI ko‘rsatkichlarini kuzating hamda audit jurnalini tekshiring.</p>
+            <p class="muted" data-i18n="adminOperatorsLead">Yangi operator arizalarini 1 bosishda tasdiqlang, KPI ko‘rsatkichlarini kuzating va audit jurnalini tekshiring.</p>
           </div>
           <button type="button" id="refresh-operators" class="secondary small-btn" data-i18n="refreshBtn">Yangilash</button>
         </div>
         <div id="operator-admin-stats" class="stats stats-5"></div>
+        <details id="admin-quick-create" class="quick-create-box">
+          <summary data-i18n="quickCreateSummary">+ Yangi operatorni darhol qo‘shish</summary>
+          <form id="admin-create-op-form" class="report-form">
+            <div class="report-identity">
+              <div class="field-stack">
+                <label for="admin-new-name" data-i18n="fullNameLabel">Ism va familiya</label>
+                <input id="admin-new-name" minlength="2" maxlength="80" required>
+              </div>
+              <div class="field-stack">
+                <label for="admin-new-email" data-i18n="emailLabel">Email manzili</label>
+                <input id="admin-new-email" type="email" required>
+              </div>
+            </div>
+            <div class="report-identity">
+              <div class="field-stack">
+                <label for="admin-new-org" data-i18n="opOrgLabel">Tashkilot / bo‘lim</label>
+                <input id="admin-new-org" minlength="2" maxlength="120" required>
+              </div>
+              <div class="field-stack">
+                <label for="admin-new-position" data-i18n="opPositionLabel">Lavozim (ixtiyoriy)</label>
+                <input id="admin-new-position" maxlength="80">
+              </div>
+            </div>
+            <div class="report-identity">
+              <div class="field-stack">
+                <label for="admin-new-phone" data-i18n="phoneOptionalLabel">Telefon raqami (+998, ixtiyoriy)</label>
+                <input id="admin-new-phone" type="tel">
+              </div>
+              <div class="field-stack">
+                <label for="admin-new-password" data-i18n="opPasswordRegLabel">Parol (kamida 8 belgi)</label>
+                <input id="admin-new-password" type="password" minlength="8" maxlength="128" required>
+              </div>
+            </div>
+            <button type="submit" class="primary small-btn" data-i18n="quickCreateSubmit">Yaratish va faollashtirish</button>
+          </form>
+        </details>
+        <div id="operator-status-tabs" class="op-status-tabs" role="tablist"></div>
         <div id="operators-list" class="operators-list"></div>
         <div id="operator-audit-section" class="audit-section">
           <div class="panel-head">
