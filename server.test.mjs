@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createApp } from './server.mjs';
 import { initAuth } from './lib/auth.mjs';
-import { createResendSender, createBrevoSender, createEmailWebhookSender, createEmailSender } from './lib/email.mjs';
+import { createResendSender, createBrevoSender, createEmailWebhookSender, createEmailSender, buildMimeMessage } from './lib/email.mjs';
 import { createGoogleTokenVerifier } from './lib/google-auth.mjs';
 import {
   createEskizSender,
@@ -1142,6 +1142,45 @@ test('Citizen My Reports (Before/After photos), auto status emails, and forgot/r
   assert.equal(mine2.reports[0].status, 'resolved');
   assert.equal(mine2.reports[0].hasProof, true);
   assert.equal((await app.request(`/api/reports/mine/${id}/proof`, 'GET', undefined, c1Cookie)).status, 200);
+
+  // Unregistered email on forgot-password returns clear 404 and sends no mail
+  const unknownForgot = await app.request('/api/auth/forgot-password', 'POST', { email: 'unknown@example.uz' });
+  assert.equal(unknownForgot.status, 404);
+  const unknownJson = await unknownForgot.json();
+  assert.match(unknownJson.error, /topilmadi/i);
+  assert.equal(sent.some(x => x.to === 'unknown@example.uz'), false);
+
+  // Unverified email citizen can also reset password & auto-verify
+  const unverifiedEmail = 'unverified@example.uz';
+  await app.request('/api/auth/register', 'POST', { fullName: 'Tasdiqlanmagan Fuqaro', email: unverifiedEmail, password: 'init-password-1' });
+  const unvForgot = await app.request('/api/auth/forgot-password', 'POST', { email: unverifiedEmail });
+  assert.equal(unvForgot.status, 200);
+  const unvResetMail = sent.find(x => x.kind === 'mail' && x.to === unverifiedEmail && x.code);
+  assert(unvResetMail?.code);
+  const unvResetRes = await app.request('/api/auth/reset-password', 'POST', {
+    email: unverifiedEmail,
+    code: unvResetMail.code,
+    newPassword: 'verified-password-2',
+  });
+  assert.equal(unvResetRes.status, 200);
+  assert.equal((await unvResetRes.json()).authenticated, true);
+
+  // RFC 5322 MIME builder check (Date, Message-ID, multipart/alternative, SMTP DATA end)
+  const mime = buildMimeMessage({
+    fromHeader: 'TozaPulse <nodirk193@gmail.com>',
+    to: 'citizen@example.uz',
+    subject: 'TozaPulse — Parolni tiklash kodi: 123456',
+    text: 'Kodingiz: 123456',
+    html: '<p>Kodingiz: <strong>123456</strong></p>',
+    hostDomain: 'gmail.com',
+  });
+  assert.match(mime, /^Date: /m);
+  assert.match(mime, /^Message-ID: <[^>]+@gmail\.com>/m);
+  assert.match(mime, /^MIME-Version: 1\.0/m);
+  assert.match(mime, /^Content-Type: multipart\/alternative; boundary="tp_/m);
+  assert.match(mime, /Content-Type: text\/plain; charset=utf-8/);
+  assert.match(mime, /Content-Type: text\/html; charset=utf-8/);
+  assert.equal(mime.endsWith('\r\n.\r\n'), true);
 
   // Forgot password -> 6-digit code sent via email -> reset invalidates old session & password
   const forgot = await app.request('/api/auth/forgot-password', 'POST', { email });
